@@ -29,12 +29,14 @@ def cmd_generate(a) -> int:
     name, artist = a.title, a.artist
     if audio and (not name or not artist) and " - " in audio.stem:
         ar, ti = audio.stem.split(" - ", 1)
-        name, artist = name or ti.strip(), artist or ar.strip()
+        from .analysis.lyrics_online import clean_title
+        name, artist = name or clean_title(ti.strip()), artist or ar.strip()
     meta = SongMeta(name=name or (audio.stem if audio else "Song"), artist=artist or "Unknown",
                     album=a.album or "", year=a.year or "", genre=a.genre, charter=a.charter)
     opts = Options(instruments=_csv(a.instruments), difficulties=_csv(a.difficulties),
                    formats=_csv(a.format), use_stems=not a.no_stems, export_stems=a.export_stems,
-                   use_whisper=not a.no_whisper, language=a.language, open_notes=a.open_notes,
+                   use_whisper=not a.no_whisper, fetch_lyrics=not a.no_lyrics_search,
+                   language=a.language, open_notes=a.open_notes,
                    taps=a.taps, double_kick=not a.no_double_kick, drum_dynamics=a.dynamics,
                    lead_in=not a.no_lead_in, profile_path=a.profile, bpm_hint=a.bpm,
                    device=a.device,
@@ -131,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--no-stems", action="store_true")
     g.add_argument("--export-stems", action="store_true")
     g.add_argument("--no-whisper", action="store_true")
+    g.add_argument("--no-lyrics-search", action="store_true",
+                   help="No buscar la letra original en internet (LRCLIB)")
     g.add_argument("--open-notes", action="store_true")
     g.add_argument("--taps", action="store_true")
     g.add_argument("--no-double-kick", action="store_true")

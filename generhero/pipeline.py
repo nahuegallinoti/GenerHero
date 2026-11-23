@@ -18,7 +18,7 @@ from .charting.drums import chart_drums, reduce_drums
 from .charting.five_lane import chart_five_lane, reduce_five_lane
 from .charting.metric import Metric
 from .charting.structure import compute_tiers, drum_fills, solo_phrases, star_power_phrases
-from .charting.vocals import chart_vocals
+from .charting.vocals import chart_vocals, chart_vocals_aligned
 from .config import Options, load_profile
 from .formats.chart_writer import write_chart
 from .formats.ini_writer import write_ini
@@ -160,17 +160,48 @@ def generate(audio_path: str | Path | None, out_dir: str | Path, meta: SongMeta,
             evs, how = transcribe_pitched(sm, sr, inst, opts.use_basic_pitch)
             events[inst] = refine_event_times(evs, sm, sr) if inst != "vocals" else evs
             report["methods"][inst] = how
-    if "vocals" in instruments and y is not None and not (opts.lyrics_text or "").strip() \
-            and opts.use_whisper and "vocals" in stems:
+    # ---------------------------------------------------------------- letra
+    lyric_lines = None
+    lyrics_src = ""
+    aligned: list[LyricWord] = []
+    aligned_lines: list[int] = []
+    if "vocals" in instruments and y is not None and events.get("vocals"):
+        from .analysis.lyrics_online import fetch_lyrics, parse_lrc
+        if (opts.lyrics_text or "").strip():
+            lyric_lines = parse_lrc(opts.lyrics_text)
+            lyrics_src = "letra pegada" + (" (sincronizada)" if any(
+                l.start is not None for l in lyric_lines) else "")
+        elif opts.fetch_lyrics:
+            progress(68, "Buscando la letra original (LRCLIB)")
+            found = fetch_lyrics(meta.artist, meta.name, y.shape[-1] / sr)
+            if found:
+                lyric_lines = found.lines
+                lyrics_src = found.source + (" sincronizada" if found.synced else "")
+            else:
+                report["warnings"].append(
+                    f"No se encontró la letra de «{meta.artist} - {meta.name}» en LRCLIB: "
+                    "se usa la que reconozca Whisper (podés pegar la letra en las opciones).")
+    if "vocals" in instruments and y is not None and opts.use_whisper and "vocals" in stems \
+            and events.get("vocals"):
         from .analysis.lyrics import transcribe_lyrics, whisper_available
         if whisper_available():
-            progress(70, "Transcribiendo letra (Whisper)")
+            progress(70, "Sincronizando la letra (Whisper)" if lyric_lines
+                     else "Transcribiendo la letra (Whisper)")
+            prompt = " ".join(l.text for l in lyric_lines if l.text) if lyric_lines else None
             try:
                 words = transcribe_lyrics(to_mono(stems["vocals"]), sr, opts.whisper_model,
-                                          opts.language, opts.device)
+                                          opts.language, opts.device, prompt=prompt)
                 report["methods"]["lyrics"] = f"whisper {opts.whisper_model}"
             except Exception as e:
                 report["warnings"].append(f"No se pudo transcribir la letra: {e}")
+    if lyric_lines:
+        from .analysis.lyrics_online import align_lyrics
+        aligned, aligned_lines, info = align_lyrics(lyric_lines, words, events.get("vocals"),
+                                                    y.shape[-1] / sr)
+        report["lyrics_alignment"] = info
+        how = (f"{info['matched']}/{info['words']} palabras ubicadas con Whisper" if words
+               else "tiempos por línea + voz detectada")
+        report["methods"]["lyrics"] = f"{lyrics_src} · {how}"
 
     # ---------------------------------------------------------------- lead-in
     first = min((e.start for evs in events.values() for e in evs), default=3.0)
@@ -183,7 +214,7 @@ def generate(audio_path: str | Path | None, out_dir: str | Path, meta: SongMeta,
             for e in evs:
                 e.start += pad
                 e.end += pad
-        for w in words:
+        for w in [*words, *aligned]:
             w.start += pad
             w.end += pad
         beats = np.asarray(beats) + pad
@@ -214,8 +245,12 @@ def generate(audio_path: str | Path | None, out_dir: str | Path, meta: SongMeta,
     progress(75, "Generando charts")
     vocal_track: VocalTrack | None = None
     if "vocals" in instruments and events.get("vocals"):
-        vocal_track = chart_vocals(events["vocals"], tm, metric, profile["vocals"], words,
-                                   opts.lyrics_text)
+        if aligned:
+            vocal_track = chart_vocals_aligned(events["vocals"], aligned, aligned_lines, tm, metric,
+                                               profile["vocals"], opts.language)
+        else:
+            vocal_track = chart_vocals(events["vocals"], tm, metric, profile["vocals"], words,
+                                       opts.lyrics_text)
         if vocal_track.notes:
             chart.vocals.append(vocal_track)
             if opts.harmonies:

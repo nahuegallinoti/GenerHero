@@ -122,3 +122,12 @@ footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px
   .brand small { display: none; }
   .card { padding: 16px; }
 }
+
+/* opciones avanzadas con explicación */
+.grid.opts { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px 18px; }
+label.opt { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text); }
+label.opt .chk { display: flex; align-items: center; gap: 8px; }
+label.opt small { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.lyrics-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+#lyrics-status { margin: 6px 0; font-size: 13px; }
+#o-lyrics { width: 100%; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }

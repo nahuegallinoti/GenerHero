@@ -10,6 +10,8 @@ def test_syllabify():
     assert syllabify("calle", "es") == ["ca", "lle"]
     assert syllabify("hello", "en") == ["hel", "lo"]
     assert syllabify("uno") == ["u", "no"]
+    assert syllabify("este", "es") == ["es", "te"] and syllabify("dime", "es") == ["di", "me"]
+    assert syllabify("make", "en") == ["make"]
     assert words_to_syllables(["Hola", "mundo"]) == ["Ho-", "la", "mun-", "do"]
 
 

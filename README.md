@@ -69,10 +69,17 @@ Por dentro:
 | Tempo map | beat tracking + ajuste por tramos + refinado de fase | igual |
 | Guitarra/bajo/teclado | basic-pitch (polifónico) | pYIN |
 | Batería | clasificación por perfil de bandas + continuidad de hi-hat | igual |
-| Voz y letra | pYIN + Whisper (o letra pegada) | pYIN, letra pegada |
+| Letra | letra original de [LRCLIB](https://lrclib.net) (o pegada) sincronizada palabra por palabra con Whisper | tiempos por línea del .lrc + voz detectada |
+| Voz | una nota por sílaba con la altura cantada (pYIN), melismas con `+`, una frase por línea | igual |
 
-El charting sigue las prácticas de la comunidad: Expert es transcripción literal; Hard/Medium/
-Easy son **reducciones** de Expert (perfiles en `generhero/profiles/default.json`); carriles por
+El tempo elige el nivel métrico correcto (p.ej. 75 BPM en semicorcheas y no 100 BPM en
+tresillos, que tienen el mismo pulso) mirando en qué pulso caen bombo y caja.
+
+El charting sigue las prácticas de la comunidad: Expert es transcripción literal (los rasgueos
+se juntan en un solo ataque y el acorde mantiene la forma mientras no cambia la armonía);
+Hard/Medium/Easy son **reducciones** de Expert (perfiles en `generhero/profiles/default.json`):
+Hard con semicorcheas sólo en ráfagas cortas, Medium en corcheas/negras con acordes en los
+tiempos fuertes y sin saltos grandes, Easy en negras con notas simples; carriles por
 **contorno** (sube la nota → sube el carril, riffs repetidos idénticos); batería con mapeo Pro
 estándar (hi-hat amarillo, ride azul, crash verde, toms marcados); Overdrive cada ~20 s en los
 mismos lugares en todas las dificultades; fills de activación al final de secciones; validador

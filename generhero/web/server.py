@@ -112,6 +112,18 @@ def _compute_capabilities() -> dict:
     }
 
 
+# ------------------------------------------------------------------------------ letra
+@app.get("/api/lyrics")
+def lyrics(artist: str = "", title: str = "", duration: float | None = None):
+    """Busca la letra original (LRCLIB) para mostrarla y editarla antes de generar."""
+    from ..analysis.lyrics_online import clean_title, fetch_lyrics, lines_to_text
+    found = fetch_lyrics(artist, title, duration)
+    if not found:
+        return {"found": False, "title": clean_title(title), "artist": artist}
+    return {"found": True, "synced": found.synced, "source": found.source,
+            "text": lines_to_text(found.lines), "lines": len([l for l in found.lines if l.text])}
+
+
 # ------------------------------------------------------------------------------ MIDI
 @app.post("/api/midi/inspect")
 def midi_inspect(midi: UploadFile = File(...)):
@@ -174,6 +186,8 @@ def create_job(audio: UploadFile | None = File(None), midi: UploadFile | None = 
             song_meta.artist, song_meta.name = [s.strip() for s in stem.split(" - ", 1)]
         else:
             song_meta.name = stem
+        from ..analysis.lyrics_online import clean_title
+        song_meta.name = clean_title(song_meta.name) or song_meta.name
     opts = Options(**{k: v for k, v in o.items() if k in Options.__dataclass_fields__})
     if opts.midi_track_map:
         opts.midi_track_map = {k: int(v) for k, v in opts.midi_track_map.items() if v not in (None, "", -1, "-1")}

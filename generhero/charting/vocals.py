@@ -50,7 +50,7 @@ def syllabify(word: str, lang: str = "es") -> list[str]:
         else:
             i += 1
     # 'e' muda final en inglés
-    if len(groups) > 1 and low.endswith("e") and groups[-1] == (len(low) - 1, len(low)) \
+    if lang == "en" and len(groups) > 1 and low.endswith("e") and groups[-1] == (len(low) - 1, len(low)) \
             and low[-2] not in _VOWELS and low[-2] != "l":
         groups.pop()
     if len(groups) <= 1:
@@ -245,3 +245,127 @@ def _lyrics_from_words(vt: VocalTrack, words: list[LyricWord], tm: TempoMap) -> 
         ns = _notes_in(vt, p)
         if ns and ns[0].lyric == "+":
             ns[0].lyric = "ah"
+
+# --------------------------------------------------------------------------------------
+# Voz a partir de la letra alineada (palabra por palabra)
+# --------------------------------------------------------------------------------------
+def _overlaps(events: list[NoteEvent], a: float, b: float) -> list[tuple[NoteEvent, float]]:
+    out = []
+    for e in events:
+        ov = min(b, e.end) - max(a, e.start)
+        if ov > 0:
+            out.append((e, ov))
+    return out
+
+
+def _fit_pitch(p: int) -> int:
+    while p < 36:
+        p += 12
+    while p > 84:
+        p -= 12
+    return p
+
+
+def _split_word(w: LyricWord, n_syl: int, events: list[NoteEvent]) -> list[tuple[float, float]]:
+    """Reparte la palabra en sílabas: los cortes van donde empieza una nota cantada nueva
+    (cambio de altura / ataque) si las hay; si no, proporcional."""
+    if n_syl <= 1:
+        return [(w.start, w.end)]
+    dur = w.end - w.start
+    ideal = [w.start + dur * k / n_syl for k in range(1, n_syl)]
+    cands = sorted(e.start for e in events if w.start + 0.05 < e.start < w.end - 0.05)
+    cuts: list[float] = []
+    for t in ideal:
+        near = [c for c in cands if abs(c - t) <= max(0.12, dur / n_syl / 2)
+                and (not cuts or c > cuts[-1] + 0.04)]
+        cuts.append(min(near, key=lambda c: abs(c - t)) if near else max(t, (cuts[-1] + 0.04) if cuts else t))
+    bounds = [w.start] + cuts + [w.end]
+    return [(bounds[i], bounds[i + 1]) for i in range(n_syl)]
+
+
+def chart_vocals_aligned(events: list[NoteEvent], words: list[LyricWord], line_of: list[int],
+                         tm: TempoMap, metric: Metric, prof: dict, lang: str | None = None) -> VocalTrack:
+    """Una nota por sílaba de la letra original, con la altura cantada (pYIN). Si dentro de
+    una sílaba la voz cambia de nota y la sostiene, se agregan notas '+' (melisma), como en
+    los charts de Rock Band. Una frase por línea de la letra."""
+    res = metric.res
+    step = res // 8
+    lang = lang or guess_language([w.text for w in words])
+    events = sorted(events, key=lambda e: e.start)
+    raw: list[tuple[float, float, int | None, str, int]] = []  # (ini, fin, altura, texto, línea)
+    last_pitch: int | None = None
+    for w, li in zip(words, line_of):
+        syls = words_to_syllables([w.text], lang) or [w.text]
+        for (a, b), syl in zip(_split_word(w, len(syls), events), syls):
+            ovs = _overlaps(events, a, b)
+            segs = [(e, ov) for e, ov in ovs if ov >= 0.12]
+            if len(segs) >= 2 and len({e.pitch for e, _ in segs}) >= 2:
+                # melisma: la sílaba en la primera nota, '+' en las siguientes
+                parts = []
+                for e, _ in segs:
+                    s0, s1 = max(a, e.start), min(b, e.end)
+                    if parts and _fit_pitch(e.pitch) == parts[-1][2]:
+                        parts[-1] = (parts[-1][0], s1, parts[-1][2])
+                    else:
+                        parts.append((s0, s1, _fit_pitch(e.pitch)))
+                parts[0] = (a, parts[0][1], parts[0][2])
+                for k, (s0, s1, p) in enumerate(parts):
+                    raw.append((s0, s1, p, syl if k == 0 else "+", li))
+                last_pitch = parts[-1][2]
+                continue
+            if ovs:
+                tot: dict[int, float] = {}
+                for e, ov in ovs:
+                    tot[e.pitch] = tot.get(e.pitch, 0) + ov
+                pitch = _fit_pitch(max(tot, key=tot.get))
+            else:
+                near = min(events, key=lambda e: min(abs(e.start - a), abs(e.end - a)), default=None)
+                if near is not None and min(abs(near.start - a), abs(near.end - a)) < 1.0:
+                    pitch = _fit_pitch(near.pitch)
+                else:
+                    pitch = last_pitch
+            last_pitch = pitch if pitch is not None else last_pitch
+            raw.append((a, b, pitch, syl, li))
+
+    notes: list[VocalNote] = []
+    lines: list[int] = []
+    for a, b, p, syl, li in raw:
+        t0 = int(round(tm.sec_to_tick(a) / step)) * step
+        t1 = int(round(tm.sec_to_tick(b) / step)) * step
+        if notes and t0 <= notes[-1].tick:
+            t0 = notes[-1].tick + step
+        t1 = max(t1, t0 + step)
+        if notes and notes[-1].tick + notes[-1].length > t0:
+            notes[-1].length = max(step // 2, t0 - notes[-1].tick)
+        lyric = syl
+        notes.append(VocalNote(t0, t1 - t0, p, lyric if p is not None else lyric + "#"))
+        lines.append(li)
+    vt = VocalTrack("PART VOCALS", notes)
+    if not notes:
+        return vt
+    # frases = líneas de la letra (si una línea es muy larga, se parte en un silencio)
+    max_len = prof.get("max_phrase_beats", 16) * res * 2
+    groups: list[list[int]] = []
+    for i, li in enumerate(lines):
+        new = not groups or lines[groups[-1][-1]] != li
+        if not new:
+            cur = groups[-1]
+            prev = notes[cur[-1]]
+            gap = tm.tick_to_sec(notes[i].tick) - tm.tick_to_sec(prev.tick + prev.length)
+            if notes[i].tick + notes[i].length - notes[cur[0]].tick > max_len and gap > 0.25:
+                new = True
+        if new:
+            groups.append([i])
+        else:
+            groups[-1].append(i)
+    phrases = []
+    for gi, g in enumerate(groups):
+        start = notes[g[0]].tick
+        end = notes[g[-1]].tick + notes[g[-1]].length + res // 8
+        if gi + 1 < len(groups):
+            end = min(end, notes[groups[gi + 1][0]].tick - 1)
+        phrases.append(Phrase(start, max(1, end - start)))
+        if notes[g[0]].lyric.startswith("+"):
+            notes[g[0]].lyric = notes[g[0]].lyric[1:] or "ah"
+    vt.phrases = phrases
+    return vt

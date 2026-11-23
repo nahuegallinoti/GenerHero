@@ -80,20 +80,34 @@
     </div>
     <details class="adv">
       <summary>Opciones avanzadas</summary>
-      <div class="grid">
-        <label class="chk"><input type="checkbox" id="o-stems" checked> Separar instrumentos con IA (Demucs)</label>
-        <label class="chk"><input type="checkbox" id="o-export-stems"> Exportar stems (guitar.ogg, bass.ogg…)</label>
-        <label class="chk"><input type="checkbox" id="o-double-kick" checked> Doble bombo en Expert+ (2x kick)</label>
-        <label class="chk"><input type="checkbox" id="o-dynamics"> Acentos y ghost notes en batería</label>
-        <label class="chk"><input type="checkbox" id="o-open"> Notas open en bajo (sólo CH/YARG)</label>
-        <label class="chk"><input type="checkbox" id="o-taps"> Tap notes en pasajes muy rápidos</label>
-        <label class="chk"><input type="checkbox" id="o-leadin" checked> Agregar silencio inicial si la música arranca de golpe</label>
-        <label class="chk"><input type="checkbox" id="o-whisper" checked> Letra automática (Whisper)</label>
-        <label>BPM aproximado <small>(si el tempo sale al doble o a la mitad)</small><input id="o-bpm" type="number" min="30" max="400" placeholder="auto"></label>
-        <label>Idioma de la letra<select id="o-lang"><option value="">auto</option><option value="es">español</option><option value="en">inglés</option><option value="pt">portugués</option></select></label>
+      <div class="grid opts">
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-stems" checked> Separar instrumentos con IA (Demucs)</span>
+          <small>Divide la canción en guitarra, bajo, batería, voz y piano antes de transcribir. Es lo que más mejora el resultado; sin esto se usa un filtro clásico mucho menos preciso.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-export-stems"> Exportar stems (guitar.ogg, bass.ogg…)</span>
+          <small>Guarda cada instrumento en su propio audio. Clone Hero y YARG bajan el volumen de tu instrumento cuando fallás, como en Rock Band.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-double-kick" checked> Doble bombo en Expert+ (2x kick)</span>
+          <small>Los bombos muy rápidos se marcan como "Expert+" (nota 95): sólo aparecen si activás doble pedal en el juego; en Expert normal se simplifican.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-dynamics"> Acentos y ghost notes en batería</span>
+          <small>Marca los golpes más fuertes (acento) y los muy suaves (ghost) según la intensidad detectada. Suman puntos extra en CH/YARG; si la detección falla, molestan.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-open"> Notas open en bajo (sólo CH/YARG)</span>
+          <small>La nota más grave que se repite mucho (cuerda al aire) se vuelve una nota "open" (barra violeta, se toca sin apretar trastes). Rock Band no las tiene.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-taps"> Tap notes en pasajes muy rápidos</span>
+          <small>Corridas de notas sueltas muy rápidas (10+ por segundo) se vuelven "tap": se tocan sin rasguear. Sólo en Expert.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-leadin" checked> Agregar silencio inicial si la música arranca de golpe</span>
+          <small>Si la primera nota llega antes de ~2,5 s, se agrega silencio al principio del audio para que te dé tiempo a ver las primeras notas.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-fetch-lyrics" checked> Buscar la letra original en internet</span>
+          <small>Descarga la letra real de la canción desde LRCLIB (base libre de letras sincronizadas) usando título y artista. Así la voz usa las palabras correctas.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-whisper" checked> Sincronizar la letra con la voz (Whisper)</span>
+          <small>Escucha la voz para ubicar cada palabra en su momento exacto. Si no se encontró la letra, también la transcribe (puede tener errores).</small></label>
+        <label class="opt">BPM aproximado <small>Dejalo en "auto". Sólo si el tempo detectado sale al doble, a la mitad o en otra proporción: poné el BPM real (lo encontrás buscando "&lt;canción&gt; bpm").</small><input id="o-bpm" type="number" min="30" max="400" placeholder="auto"></label>
+        <label class="opt">Idioma de la letra <small>Ayuda a Whisper y a separar en sílabas. "auto" lo detecta solo.</small><select id="o-lang"><option value="">auto</option><option value="es">español</option><option value="en">inglés</option><option value="pt">portugués</option></select></label>
       </div>
-      <label class="block">Letra (opcional, una línea por frase; si la pegás, se usa en vez de Whisper)
-        <textarea id="o-lyrics" rows="5" placeholder="Pegá la letra acá…"></textarea></label>
+      <div class="lyrics-head">
+        <span class="lbl">Letra <small>(opcional: si queda vacía se busca sola al generar)</small></span>
+        <button type="button" class="ghost" id="lyrics-search">🔎 Buscar letra ahora</button>
+      </div>
+      <div id="lyrics-status" class="hint"></div>
+      <textarea id="o-lyrics" rows="7" placeholder="Pegá la letra acá (una línea por frase) o tocá «Buscar letra ahora». Acepta formato .lrc: [00:27.07] Eres"></textarea>
     </details>
     <div id="conn" class="conn">● Buscando el generador…</div>
     <button class="primary big" id="go" disabled>Generar chart</button>

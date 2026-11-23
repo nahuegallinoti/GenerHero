@@ -7,7 +7,7 @@ import numpy as np
 
 from ..model import OPEN, GuitarNote, NoteEvent, TempoMap
 from .lanes import Group, assign_lanes, chord_shape
-from .metric import Metric, quantize_times
+from .metric import Metric, drop_isolated_fine, quantize_times
 
 
 # --------------------------------------------------------------------------------------
@@ -21,15 +21,92 @@ def _clean_events(events: list[NoteEvent]) -> list[NoteEvent]:
     return [e for e in events if e.end - e.start >= 0.03 and e.velocity >= thr]
 
 
+def _merge_strums(events: list[NoteEvent], window: float) -> list[NoteEvent]:
+    """Un rasgueo toca las cuerdas con unos ms de diferencia: el transcriptor lo ve como
+    varias notas casi juntas, que al cuantizar quedan en fusas distintas. Se juntan en un
+    solo ataque (el primero fuerte del grupo)."""
+    if window <= 0 or not events:
+        return events
+    events = sorted(events, key=lambda e: e.start)
+    out: list[NoteEvent] = []
+    cluster: list[NoteEvent] = [events[0]]
+
+    def flush():
+        vmax = max(e.velocity for e in cluster)
+        t0 = min(e.start for e in cluster if e.velocity >= 0.5 * vmax)
+        for e in cluster:
+            e.start = t0
+            e.end = max(e.end, t0 + 0.03)
+        out.extend(cluster)
+
+    for e in events[1:]:
+        # en un rasgueo las cuerdas anteriores siguen sonando; en un punteo rápido no
+        ringing = any(c.end > e.start + 0.03 for c in cluster)
+        if e.start - cluster[0].start <= window and ringing:
+            cluster.append(e)
+        else:
+            flush()
+            cluster = [e]
+    flush()
+    return out
+
+
+def _pcs(g: Group) -> frozenset:
+    return frozenset(p % 12 for p in g.pitches)
+
+
+def _smooth_harmony(groups: list[Group], max_chord: int, instrument: str, beat: int) -> None:
+    """Mientras la armonía no cambia, todos los rasgueos usan la MISMA forma (como lo
+    chartea una persona): el transcriptor detecta en cada rasgueo un subconjunto distinto
+    de cuerdas, lo que hacía saltar los acordes de forma en cada golpe."""
+    if max_chord <= 1:
+        return
+    canon: Group | None = None
+    run: list[int] = []
+
+    def close():
+        if canon is None or len(run) < 2:
+            return
+        for i in run:
+            g = groups[i]
+            g.pitches, g.chord_size, g.chord_span = canon.pitches, canon.chord_size, canon.chord_span
+
+    for i, g in enumerate(groups):
+        pcs = _pcs(g)
+        compatible = False
+        if canon is not None and g.tick - groups[run[-1]].tick <= 2 * beat:
+            cp = _pcs(canon)
+            if g.chord_size >= 2:
+                compatible = len(pcs & cp) / len(pcs | cp) >= 0.5 and \
+                    (g.root % 12) in cp
+            else:
+                # una sola cuerda detectada en medio de un rasgueo del mismo acorde
+                nxt = groups[i + 1] if i + 1 < len(groups) else None
+                compatible = pcs <= cp and nxt is not None and nxt.chord_size >= 2 \
+                    and _pcs(nxt) & cp == _pcs(nxt) and nxt.tick - g.tick <= beat
+        if compatible:
+            run.append(i)
+            # el acorde canónico es el más completo del tramo
+            if g.chord_size >= 2 and len(pcs) > len(_pcs(canon)) and pcs >= _pcs(canon):
+                canon = g
+            continue
+        close()
+        canon, run = (g, [i]) if g.chord_size >= 2 else (None, [])
+    close()
+
+
 def build_groups(events: list[NoteEvent], tm: TempoMap, max_chord: int,
                  instrument: str, triplet: bool | None = None) -> list[Group]:
     events = _clean_events(events)
     if not events:
         return []
+    events = _merge_strums(events, 0.035 if instrument == "bass" else 0.06)
     ticks = quantize_times([e.start for e in events], tm, triplet)
+    ticks = drop_isolated_fine(ticks, tm.res, triplet)
     by_tick: dict[int, list[NoteEvent]] = defaultdict(list)
     for t, e in zip(ticks, events):
-        by_tick[t].append(e)
+        if t is not None:
+            by_tick[t].append(e)
     groups: list[Group] = []
     for t in sorted(by_tick):
         evs = by_tick[t]
@@ -45,6 +122,7 @@ def build_groups(events: list[NoteEvent], tm: TempoMap, max_chord: int,
             strong = (strong[0],)
         end = max(e.end for e in evs)
         groups.append(Group(t, strong, int(tm.sec_to_tick(end)), vmax, size, span))
+    _smooth_harmony(groups, max_chord, instrument, tm.res)
     return groups
 
 
@@ -163,6 +241,8 @@ def select_notes(items: list, metric: Metric, prof: dict, importance=lambda n: n
             s *= 0.5
         return s
 
+    if grid and prof.get("grid_strict"):
+        items = _snap_to_grid(items, metric, grid, importance)
     order = sorted(range(len(items)), key=lambda i: -score(items[i]))
     taken_ticks: list[int] = []
     import bisect
@@ -182,17 +262,36 @@ def select_notes(items: list, metric: Metric, prof: dict, importance=lambda n: n
     chosen = [items[i] for i in sorted(keep)]
     max_run = prof.get("max_run", 0)
     if max_run and len(chosen) > max_run:
-        chosen = _break_runs(chosen, max_run, gap_fn, score)
+        run_gap = prof.get("run_gap_beats")
+        tight_fn = (lambda t: run_gap * metric.res * 0.98) if run_gap else \
+            (lambda t: gap_fn(t) * 1.05)
+        chosen = _break_runs(chosen, max_run, tight_fn, score)
     return chosen
 
 
-def _break_runs(chosen: list, max_run: int, gap_fn, score) -> list:
+def _snap_to_grid(items: list, metric: Metric, grid: float, importance) -> list:
+    """Dificultades bajas: las síncopas más finas que la grilla se sacan (las reducciones
+    tienen que salir de Expert, así que no se mueven). Sólo se conserva una síncopa si es
+    una nota larga y aislada (fácil de leer)."""
+    res = metric.res
+    out = []
+    for k, n in enumerate(items):
+        if metric.on_grid(n.tick, grid):
+            out.append(n)
+            continue
+        prev_gap = n.tick - items[k - 1].tick if k else 10 ** 9
+        if getattr(n, "length", 0) >= res and prev_gap >= res:
+            out.append(n)
+    return out
+
+
+def _break_runs(chosen: list, max_run: int, tight_fn, score) -> list:
     changed = True
     while changed:
         changed = False
         run = [0]
         for k in range(1, len(chosen) + 1):
-            tight = k < len(chosen) and chosen[k].tick - chosen[k - 1].tick <= gap_fn(chosen[k].tick) * 1.05
+            tight = k < len(chosen) and chosen[k].tick - chosen[k - 1].tick <= tight_fn(chosen[k].tick)
             if tight:
                 run.append(k)
                 continue
@@ -206,18 +305,54 @@ def _break_runs(chosen: list, max_run: int, gap_fn, score) -> list:
     return chosen
 
 
+def _chord_policy(chosen: list[GuitarNote], metric: Metric, prof: dict) -> list[bool]:
+    """Qué notas de la reducción siguen siendo acorde. En dificultades bajas los acordes van
+    en los tiempos fuertes, sostenidos, o repitiendo el mismo acorde (rasgueo); un cambio de
+    acorde necesita un mínimo de tiempo desde el anterior."""
+    res = metric.res
+    min_change = prof.get("chord_min_gap_beats", 0) * res
+    keep, last_change, last_pcs = [], -10 ** 9, None
+    for n in chosen:
+        if not n.is_chord:
+            keep.append(False)
+            continue
+        pcs = frozenset(p % 12 for p in (n.pitches or (n.pitch,)))
+        same = pcs == last_pcs
+        strong = metric.weight(n.tick) >= 0.75 or n.length >= res
+        ok = same or (strong and n.tick - last_change >= min_change) or not min_change
+        keep.append(ok)
+        if ok and not same:
+            last_change, last_pcs = n.tick, pcs
+    return keep
+
+
+def _limit_jumps(groups: list[Group], max_jump: int, beat: int, n_lanes: int) -> None:
+    """Sin saltos de carril grandes entre notas rápidas (Medium/Easy)."""
+    for a, b in zip(groups, groups[1:]):
+        if b.tick - a.tick >= beat:
+            continue
+        d = b.lanes[0] - a.lanes[0]
+        if abs(d) > max_jump:
+            root = a.lanes[0] + (max_jump if d > 0 else -max_jump)
+            span = b.lanes[-1] - b.lanes[0]
+            root = max(0, min(root, n_lanes - 1 - span))
+            b.lanes = tuple(l - b.lanes[0] + root for l in b.lanes)
+
+
 def reduce_five_lane(expert: list[GuitarNote], tm: TempoMap, metric: Metric, prof: dict,
                      instrument: str, expert_lanes: int = 5) -> list[GuitarNote]:
     chosen = select_notes(expert, metric, prof)
     if not chosen:
         return []
     n_lanes = prof["lanes"]
+    chord_ok = _chord_policy(chosen, metric, prof)
     groups = []
-    for n in chosen:
+    for n, cok in zip(chosen, chord_ok):
         pitches = n.pitches or (n.pitch,)
         size, span = chord_shape(tuple(sorted(pitches)), prof["max_chord"], instrument)
-        if not n.is_chord:
+        if not cok:
             size, span = 1, 0
+        span = min(span, prof.get("chord_max_span", 4))
         root_lane = n.lanes[0] if n.lanes[0] != OPEN else 0
         anchor = root_lane * (n_lanes - 1) / max(1, expert_lanes - 1)
         sp = tuple(sorted(pitches))
@@ -225,6 +360,8 @@ def reduce_five_lane(expert: list[GuitarNote], tm: TempoMap, metric: Metric, pro
                   anchor=anchor)
         groups.append(g)
     assign_lanes(groups, n_lanes, metric.measure_index, metric.res, anchor_weight=0.6)
+    if prof.get("max_jump"):
+        _limit_jumps(groups, prof["max_jump"], metric.res, n_lanes)
     out = []
     for n, g in zip(chosen, groups):
         lanes = (OPEN,) if n.lanes == (OPEN,) else g.lanes

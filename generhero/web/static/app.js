@@ -99,7 +99,43 @@ setupDrop("#audio-drop", "#audio", ([f]) => {
     if (!$("#m-name").value) $("#m-name").value = parts.slice(1).join(" - ").trim();
   } else if (!$("#m-name").value) $("#m-name").value = base;
   updateMidiLinks();
+  // duración (para elegir la versión correcta de la letra)
+  state.audioDuration = null;
+  try {
+    const probe = new Audio();
+    probe.preload = "metadata";
+    probe.onloadedmetadata = () => { state.audioDuration = probe.duration; URL.revokeObjectURL(probe.src); };
+    probe.src = URL.createObjectURL(f);
+  } catch (e) {}
 });
+
+// ------------------------------------------------------------------ letra original
+async function searchLyrics() {
+  const title = $("#m-name").value.trim(), artist = $("#m-artist").value.trim();
+  const st = $("#lyrics-status");
+  if (!title) { st.textContent = "Completá el título (y mejor también el artista) para buscar la letra."; return; }
+  if (!state.connected) { st.textContent = "La búsqueda de letras la hace el GenerHero de tu PC: abrilo primero."; return; }
+  st.textContent = "Buscando la letra…";
+  $("#lyrics-search").disabled = true;
+  try {
+    const q = new URLSearchParams({ artist, title });
+    if (state.audioDuration) q.set("duration", Math.round(state.audioDuration));
+    const r = await api(`/api/lyrics?${q}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    if (!d.found) {
+      st.innerHTML = `No se encontró «${escapeHtml(artist)} - ${escapeHtml(d.title)}». Revisá título/artista o pegá la letra a mano.`;
+      return;
+    }
+    $("#o-lyrics").value = d.text;
+    st.textContent = `✓ ${d.lines} líneas de ${d.source}${d.synced ? " (sincronizada por línea)" : ""}. Podés corregirla antes de generar.`;
+  } catch (e) {
+    st.textContent = `No se pudo buscar la letra: ${e.message}`;
+  } finally {
+    $("#lyrics-search").disabled = false;
+  }
+}
+$("#lyrics-search").addEventListener("click", searchLyrics);
 setupDrop("#midi-drop", "#midi", async ([f]) => {
   state.midi = f;
   if (!state.connected) {
@@ -166,7 +202,8 @@ $("#go").addEventListener("click", async () => {
     use_stems: $("#o-stems").checked, export_stems: $("#o-export-stems").checked,
     double_kick: $("#o-double-kick").checked, drum_dynamics: $("#o-dynamics").checked,
     open_notes: $("#o-open").checked, taps: $("#o-taps").checked, lead_in: $("#o-leadin").checked,
-    use_whisper: $("#o-whisper").checked, language: $("#o-lang").value || null,
+    use_whisper: $("#o-whisper").checked, fetch_lyrics: $("#o-fetch-lyrics").checked,
+    language: $("#o-lang").value || null,
     lyrics_text: $("#o-lyrics").value || null,
     bpm_hint: parseFloat($("#o-bpm").value) || null,
     midi_track_map: state.midiToken ? state.midiAssign : null,

@@ -105,3 +105,38 @@ def quantize_times(times: list[float], tm: TempoMap, triplet: bool | None = None
         for i, s in zip(idxs, best[1]):
             out[i] = int(round(s))
     return out
+
+
+def drop_isolated_fine(ticks: list[int], res: int, triplet: bool | None = None) -> list[int | None]:
+    """Fusas / seisillos sueltos casi siempre son ruido del transcriptor (un ataque doble, un
+    rasgueo abierto), no una figura real: sólo se aceptan dentro de una corrida rápida
+    (nota fina con vecinas igual de cerca a ambos lados). Las sueltas se mueven a la
+    semicorchea (o tresillo) más cercana; si ahí ya hay un ataque, se descartan (None)."""
+    if not ticks:
+        return []
+    uniq = sorted(set(ticks))
+    occupied = set(uniq)
+    close = res // 6 + 2
+    step = res // 3 if triplet else res // 4
+    # largo de la corrida rápida (gaps <= close encadenados) a la que pertenece cada ataque
+    run_id, rid = [], 0
+    for k in range(len(uniq)):
+        if k and uniq[k] - uniq[k - 1] > close:
+            rid += 1
+        run_id.append(rid)
+    run_len: dict[int, int] = {}
+    for r in run_id:
+        run_len[r] = run_len.get(r, 0) + 1
+    moved: dict[int, int | None] = {}
+    for k, t in enumerate(uniq):
+        if t % (res // 4) == 0 or t % (res // 3) == 0:
+            continue
+        if run_len[run_id[k]] >= 4:  # corrida real (redoble, trino, punteo rápido)
+            continue
+        s = int(round(t / step)) * step
+        if s in occupied:
+            moved[t] = None
+        else:
+            moved[t] = s
+            occupied.add(s)
+    return [moved.get(t, t) for t in ticks]

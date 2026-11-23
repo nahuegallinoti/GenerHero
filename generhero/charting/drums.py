@@ -11,7 +11,7 @@ import bisect
 from collections import defaultdict
 
 from ..model import BLUE, GREEN, KICK, RED, YELLOW, DrumNote, NoteEvent, TempoMap
-from .metric import Metric, quantize_times
+from .metric import Metric, drop_isolated_fine, quantize_times
 
 LABEL_MAP: dict[str, tuple[int, bool]] = {
     "kick": (KICK, False),
@@ -77,9 +77,11 @@ def chart_drums(events: list[NoteEvent], tm: TempoMap, metric: Metric, prof: dic
     if not events:
         return []
     ticks = quantize_times([e.start for e in events], tm, metric.triplet)
+    ticks = drop_isolated_fine(ticks, tm.res, metric.triplet)
     by_tick: dict[int, list[tuple[str, float]]] = defaultdict(list)
     for t, e in zip(ticks, events):
-        by_tick[t].append((e.label, e.velocity))
+        if t is not None:
+            by_tick[t].append((e.label, e.velocity))
     notes: list[DrumNote] = []
     for t in sorted(by_tick):
         for n in _resolve_tick(by_tick[t], prof["max_hands"]):
@@ -186,15 +188,23 @@ def _category(n: DrumNote) -> str:
     return "hand"
 
 
+def _snap_drums(notes: list[DrumNote], metric: Metric, grid: float) -> list[DrumNote]:
+    """Golpes en síncopas más finas que la grilla de la dificultad se sacan (p.ej. bombos en
+    semicorchea en Hard/Medium): las reducciones sólo usan golpes que existen en Expert."""
+    return [n for n in notes if metric.on_grid(n.tick, grid)]
+
+
 def reduce_drums(expert: list[DrumNote], metric: Metric, prof: dict) -> list[DrumNote]:
     res = metric.res
     notes = [n for n in expert if not n.double_kick]
+    grid = prof.get("grid_beats", 0)
+    if grid and prof.get("grid_strict"):
+        notes = _snap_drums(notes, metric, grid)
     gaps = {
         "kick": prof["kick_min_gap_beats"],
         "timekeeping": prof["cymbal_min_gap_beats"],
         "hand": prof["hand_min_gap_beats"],
     }
-    grid = prof.get("grid_beats", 0)
 
     def gap_ticks(cat: str, tick: int) -> int:
         g = gaps[cat] * res

@@ -41,6 +41,7 @@ class Options:
     whisper_model: str = "small"
     language: str | None = None
     lyrics_text: str | None = None
+    fetch_lyrics: bool = True  # buscar la letra original en LRCLIB
     open_notes: bool = False  # notas open en bajo (sólo CH/YARG)
     taps: bool = False
     double_kick: bool = True  # generar Expert+ (2x kick)

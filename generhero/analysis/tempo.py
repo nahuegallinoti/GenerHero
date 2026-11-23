@@ -85,6 +85,26 @@ def _piecewise_fit(beats: np.ndarray, bounds: list[int]) -> np.ndarray:
     return out
 
 
+def _metrical_level(bpm: float, t: np.ndarray, w: np.ndarray, coh, guess: float) -> float:
+    """Elige el nivel métrico correcto entre tempos que comparten la misma subdivisión.
+
+    Un pulso de 300 golpes/min se explica igual con 100 BPM en tresillos que con 75 BPM en
+    semicorcheas (o 150 en corcheas). La subdivisión no distingue; el *pulso* sí: en el tempo
+    verdadero los golpes fuertes (bombo, caja) caen en fase con la negra (coherencia k=1),
+    mientras que en el tempo equivocado se cancelan."""
+    cands = {bpm}
+    for num, den in ((3, 4), (4, 3), (2, 3), (3, 2)):
+        b = bpm * num / den
+        if 55 <= b <= 210 and 0.55 * guess <= b <= 1.8 * guess:
+            cands.add(b)
+    beat = {b: coh(b, t, w, 1)[0] for b in cands}
+    best = max(beat, key=beat.get)
+    # cambiar sólo si el pulso alternativo es claramente más coherente
+    if best != bpm and beat[best] > 2.0 * beat[bpm] + 0.05:
+        return float(best)
+    return bpm
+
+
 def coherent_constant_beats(times: np.ndarray, strength: np.ndarray, bpm_guess: float,
                             duration: float, window: float = 30.0
                             ) -> tuple[np.ndarray | None, float, float, float]:
@@ -113,6 +133,7 @@ def coherent_constant_beats(times: np.ndarray, strength: np.ndarray, bpm_guess: 
     fine = np.arange(b0 - 0.03, b0 + 0.03, 0.001)
     rf = np.array([best_k(b, t, w)[0] for b in fine])
     bpm = float(fine[int(np.argmax(rf))])
+    bpm = _metrical_level(bpm, t, w, coh, bpm_guess)
     r, k = best_k(bpm, t, w)
     _, ang_k = coh(bpm, t, w, k)
     P = 60.0 / bpm
