@@ -78,6 +78,21 @@ estándar (hi-hat amarillo, ride azul, crash verde, toms marcados); Overdrive ca
 mismos lugares en todas las dificultades; fills de activación al final de secciones; validador
 de reglas incluido.
 
+## Versión web (Vercel)
+
+La carpeta `generhero/web/static` se publica tal cual en Vercel (ver `vercel.json`). La web
+publicada:
+
+- lee y reproduce charts **en el navegador** (`chartio.js`), sin servidor: buscador de MIDIs,
+  visor y demo jugable funcionan siempre;
+- para **generar**, se conecta al GenerHero que corre en tu PC (`iniciar.bat`,
+  `http://127.0.0.1:8765`), que usa tu GPU.
+
+El servidor local sólo acepta pedidos de la propia PC y de los dominios publicados
+(`PUBLISHED_ORIGINS` en `generhero/web/server.py`, o la variable de entorno
+`GENERHERO_ALLOWED_ORIGINS`). Chrome puede pedir permiso para que la web acceda a la red
+local: hay que aceptarlo.
+
 ## Línea de comandos
 
 ```powershell

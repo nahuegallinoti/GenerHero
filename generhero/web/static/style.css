@@ -78,6 +78,12 @@ summary { cursor: pointer; color: var(--accent2); }
 .midi-tracks table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
 .midi-tracks th, .midi-tracks td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .midi-tracks th { color: var(--muted); font-weight: 500; }
+.conn { margin-top: 16px; font-size: 14px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); }
+.conn.ok { color: var(--ok); border-color: #285c3e; }
+.conn.off { color: var(--muted); }
+.conn.off b { color: var(--text); }
+.conn small { display: block; margin-top: 4px; }
+code { background: #0c0e12; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 13px; }
 .progress { margin-top: 16px; }
 .bar { height: 10px; background: #0c0e12; border-radius: 99px; overflow: hidden; border: 1px solid var(--line); }
 #bar-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .4s; }

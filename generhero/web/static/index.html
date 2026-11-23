@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GenerHero</title>
-<link rel="stylesheet" href="/static/style.css">
+<meta name="description" content="Generador de charts para Clone Hero, YARG y Rock Band, con demo jugable en el navegador.">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
@@ -13,6 +14,16 @@
 </header>
 
 <main>
+  <section class="card" id="step-open">
+    <h2><span class="num">▶</span> Probar un chart</h2>
+    <p class="hint">¿Ya tenés un chart (generado acá o de la comunidad)? Arrastrá la carpeta de la canción o sus archivos
+      (<code>notes.mid</code> / <code>notes.chart</code> + <code>song.ogg</code>) y jugalo en el navegador.</p>
+    <label class="drop small" id="existing-drop">
+      <input type="file" id="existing" multiple accept=".mid,.midi,.chart,.ogg,.opus,.mp3,.wav,.m4a,.ini" hidden>
+      <div class="drop-text"><b>Arrastrá los archivos del chart acá</b> o hacé clic para elegirlos</div>
+    </label>
+  </section>
+
   <!-- 1. Canción -->
   <section class="card" id="step-song">
     <h2><span class="num">1</span> Canción</h2>
@@ -84,14 +95,13 @@
       <label class="block">Letra (opcional, una línea por frase; si la pegás, se usa en vez de Whisper)
         <textarea id="o-lyrics" rows="5" placeholder="Pegá la letra acá…"></textarea></label>
     </details>
-    <button class="primary big" id="go">Generar chart</button>
+    <div id="conn" class="conn">● Buscando el generador…</div>
+    <button class="primary big" id="go" disabled>Generar chart</button>
     <div id="progress" class="progress hidden">
       <div class="bar"><div id="bar-fill"></div></div>
       <div id="progress-msg" class="pmsg"></div>
     </div>
-    <p class="hint small-note">¿Ya tenés un chart (tuyo o de la comunidad) y querés probarlo? <a href="#" id="open-existing">Abrir un chart existente en la demo</a></p>
-    <input type="file" id="existing-chart" accept=".mid,.chart" hidden>
-    <input type="file" id="existing-audio" accept="audio/*,.ogg,.opus,.mp3,.wav" hidden>
+    <p class="hint small-note">¿Querés probar un chart que ya tenés? <a href="#" id="open-existing">Abrilo en la demo</a></p>
   </section>
 
   <!-- 4. Resultado + demo -->
@@ -99,7 +109,7 @@
     <h2><span class="num">4</span> Probalo</h2>
     <div class="result-actions" id="result-actions">
       <a class="btn primary" id="dl" href="#">Descargar .zip</a>
-      <div class="install">
+      <div class="install" id="install-box">
         <input id="songs-dir" placeholder="Carpeta Songs de Clone Hero / YARG">
         <button class="btn" id="install">Copiar a mi juego</button>
       </div>
@@ -139,7 +149,8 @@
   </section>
 </main>
 <footer>Los charts generados son un punto de partida: para dejarlos perfectos, abrilos en <a href="https://github.com/FireFox2000000/Moonscraper-Chart-Editor" target="_blank" rel="noopener">Moonscraper</a>.</footer>
-<script src="/static/demo.js"></script>
-<script src="/static/app.js"></script>
+<script src="chartio.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

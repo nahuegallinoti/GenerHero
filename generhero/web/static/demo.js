@@ -57,8 +57,8 @@ const Demo = (() => {
     duration = 0;
     for (const t of Object.values(pv.tracks || {})) for (const ns of Object.values(t)) if (ns.length) duration = Math.max(duration, ns[ns.length - 1][0] + 3);
     if (pv.vocals && pv.vocals.length) duration = Math.max(duration, pv.vocals[pv.vocals.length - 1][1] + 3);
-    audio.src = audioUrl;
-    audio.load();
+    if (audioUrl) { audio.src = audioUrl; audio.load(); }
+    else { audio.removeAttribute("src"); audio.load(); }
     pause(); seek(0); select(); updateKeysHelp();
   }
 
@@ -100,14 +100,14 @@ const Demo = (() => {
   // ------------------------------------------------------------------ reloj
   function time() {
     const lat = (parseFloat($("#d-latency").value) || 0) / 1000;
-    if (audio.src && !isNaN(audio.duration) && audio.readyState >= 2) return audio.currentTime - lat;
+    if (audio.getAttribute("src") && !isNaN(audio.duration) && audio.readyState >= 2) return audio.currentTime - lat;
     return playing ? (performance.now() - clockStart) / 1000 + clockOffset : clockOffset;
   }
   function toggle() { playing ? pause() : play(); }
   function play() {
     playing = true; $("#d-play").textContent = "❚❚ Pausa";
     clockStart = performance.now();
-    if (audio.src) audio.play().catch(() => {});
+    if (audio.getAttribute("src")) audio.play().catch(() => {});
   }
   function pause() {
     if (playing) clockOffset = time();

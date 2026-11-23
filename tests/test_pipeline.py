@@ -34,3 +34,20 @@ def test_web_api(song_files):
     assign = r.json()["assign"]
     assert set(assign) == {"drums", "bass", "guitar"}
     assert c.get("/").status_code == 200
+    assert c.get("/chartio.js").status_code == 200
+
+
+def test_web_origin_guard():
+    from fastapi.testclient import TestClient
+
+    from generhero.web import server
+    c = TestClient(server.app)
+    assert c.get("/api/capabilities", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert c.get("/api/capabilities", headers={"Origin": "http://127.0.0.1:8765"}).status_code == 200
+    pre = c.options("/api/jobs", headers={"Origin": "http://localhost:8765",
+                                          "Access-Control-Request-Method": "POST",
+                                          "Access-Control-Request-Headers": "x-generhero"})
+    assert pre.status_code == 200
+    assert pre.headers.get("access-control-allow-private-network") == "true"
+    for origin in server.PUBLISHED_ORIGINS:
+        assert c.get("/api/capabilities", headers={"Origin": origin}).status_code == 200

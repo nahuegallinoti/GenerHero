@@ -11,7 +11,10 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+import re
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -25,8 +28,43 @@ BASE = Path(os.environ.get("GENERHERO_HOME", Path.cwd() / "generhero_data"))
 JOBS_DIR = BASE / "jobs"
 OUTPUT_DIR = Path(os.environ.get("GENERHERO_OUTPUT", Path.cwd() / "output"))
 
+# Páginas que pueden usar este generador local: la propia PC y la web publicada.
+# Se pueden agregar más con la variable GENERHERO_ALLOWED_ORIGINS (separadas por coma).
+PUBLISHED_ORIGINS: list[str] = []
+ALLOWED_ORIGINS = PUBLISHED_ORIGINS + [
+    o.strip() for o in os.environ.get("GENERHERO_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+LOCAL_ORIGIN_RE = r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?"
+
+
+def origin_allowed(origin: str | None) -> bool:
+    if not origin:
+        return True  # sin Origin = no es un pedido cross-site de un navegador
+    return origin in ALLOWED_ORIGINS or re.fullmatch(LOCAL_ORIGIN_RE, origin) is not None
+
+
 app = FastAPI(title="GenerHero")
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=LOCAL_ORIGIN_RE,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["X-GenerHero", "Content-Type"],
+)
+
+
+# Registrado después de CORS => queda por fuera y ve también las respuestas de preflight.
+@app.middleware("http")
+async def guard_origin(request: Request, call_next):
+    """Bloquea pedidos de otros sitios web (evita que cualquier página use tu generador)."""
+    origin = request.headers.get("origin")
+    if request.url.path.startswith("/api/") and not origin_allowed(origin):
+        return JSONResponse({"detail": "Origen no permitido"}, status_code=403)
+    if request.method == "OPTIONS" and origin_allowed(origin):
+        resp = await call_next(request)
+        # Chrome pide permiso explícito para que una web pública hable con localhost
+        resp.headers["Access-Control-Allow-Private-Network"] = "true"
+        return resp
+    return await call_next(request)
 
 _jobs: dict[str, dict] = {}
 _gpu_lock = threading.Lock()  # un trabajo pesado a la vez
@@ -41,13 +79,18 @@ def _save_upload(up: UploadFile, folder: Path, name: str | None = None) -> Path:
     return path
 
 
-@app.get("/")
-def index():
-    return FileResponse(STATIC / "index.html")
+_caps_cache: dict | None = None
 
 
 @app.get("/api/capabilities")
 def capabilities():
+    global _caps_cache
+    if _caps_cache is None:
+        _caps_cache = _compute_capabilities()
+    return _caps_cache
+
+
+def _compute_capabilities() -> dict:
     from ..analysis.lyrics import whisper_available
     from ..analysis.stems import demucs_available
     from ..analysis.transcribe import basic_pitch_available
@@ -240,11 +283,16 @@ def preview_upload(chart: UploadFile = File(...), audio: UploadFile | None = Fil
     return {"id": job_id}
 
 
+# La web (los mismos archivos que se publican en Vercel), servida en la raíz.
+app.mount("/", StaticFiles(directory=STATIC, html=True), name="web")
+
+
 def main(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> None:
     import uvicorn
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    threading.Thread(target=capabilities, daemon=True).start()  # precarga (torch tarda)
     if open_browser:
         import webbrowser
         threading.Timer(1.5, lambda: webbrowser.open(f"http://{host}:{port}")).start()
