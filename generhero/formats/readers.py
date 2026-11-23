@@ -20,6 +20,15 @@ from .common import (CHART_DIFF_REV, CHART_NAME_TO_INST, MID_DIFF_BASE, MID_NAME
 # --------------------------------------------------------------------------------------
 # .mid
 # --------------------------------------------------------------------------------------
+def _txt(s: str) -> str:
+    """mido lee el texto como Latin-1 (lo estándar en RB/CH); si en realidad era UTF-8
+    (algunos editores lo escriben así), se recupera."""
+    try:
+        return s.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return s
+
+
 def _abs_events(track: mido.MidiTrack):
     t = 0
     for msg in track:
@@ -70,7 +79,7 @@ def read_mid(path: str | Path) -> Chart:
     for tr in mf.tracks:
         name = tr.name.strip() if tr.name else ""
         spans = _note_spans(tr)
-        texts = [(t, m.text) for t, m in _abs_events(tr) if m.type in ("text", "lyrics")]
+        texts = [(t, _txt(m.text)) for t, m in _abs_events(tr) if m.type in ("text", "lyrics")]
         if spans:
             end_tick = max(end_tick, max(s[1] for s in spans))
         if name in MID_NAME_TO_INST:
@@ -88,7 +97,7 @@ def read_mid(path: str | Path) -> Chart:
         elif name in ("PART VOCALS", "HARM1", "HARM2", "HARM3", "PART HARM1", "PART HARM2",
                       "PART HARM3"):
             vt = VocalTrack(name.replace("PART HARM", "HARM"))
-            lyr = {t: x for t, m in _abs_events(tr) if m.type == "lyrics" for x in [m.text]}
+            lyr = {t: x for t, m in _abs_events(tr) if m.type == "lyrics" for x in [_txt(m.text)]}
             if not lyr:
                 lyr = {t: x for t, x in texts if not x.startswith("[")}
             for s, e, p, _ in spans:

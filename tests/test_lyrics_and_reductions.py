@@ -112,3 +112,27 @@ def test_reductions_respect_grid_and_runs():
         run = run + 1 if g < 240 else 1
         best = max(best, run)
     assert best <= prof["hard"]["max_run"]
+
+
+def test_midi_lyrics_keep_accents(tmp_path):
+    """Los acentos se escriben en Latin-1 (estándar RB/CH) y se leen bien, también si otro
+    editor los guardó en UTF-8."""
+    import mido
+
+    from generhero.formats.readers import _txt
+    from generhero.formats.mid_writer import write_mid
+    from generhero.formats.readers import read_mid
+    from generhero.model import Chart, Phrase, VocalNote, VocalTrack
+    tm = TempoMap()
+    ch = Chart(tm)
+    ch.end_tick = 480 * 16
+    vt = VocalTrack("PART VOCALS", [VocalNote(1920, 240, 60, "ú-"), VocalNote(2400, 240, 62, "ni-"),
+                                    VocalNote(2880, 240, 64, "co"), VocalNote(3360, 240, 60, "más")])
+    vt.phrases = [Phrase(1920, 1800)]
+    ch.vocals.append(vt)
+    path = write_mid(ch, tmp_path / "notes.mid")
+    back = read_mid(path)
+    assert [n.lyric for n in back.vocals[0].notes] == ["ú-", "ni-", "co", "más"]
+    raw = [m.text for tr in mido.MidiFile(path).tracks for m in tr if m.type == "lyrics"]
+    assert "más" in raw  # mido decodifica Latin-1 => los bytes eran Latin-1
+    assert _txt("mÃ¡s") == "más" and _txt("más") == "más"

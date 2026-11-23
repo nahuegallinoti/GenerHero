@@ -8,7 +8,11 @@ const ChartIO = (() => {
   const CHART_INST = { Single: "guitar", DoubleBass: "bass", SingleBass: "bass", DoubleRhythm: "rhythm", Keyboard: "keys", Drums: "drums" };
   const CHART_DIFF = { Expert: "expert", Hard: "hard", Medium: "medium", Easy: "easy" };
   const OPEN = 7;
-  const dec = new TextDecoder("utf-8");
+  // Texto de MIDI: Rock Band / Clone Hero usan Latin-1 (Windows-1252) para acentos; algunos
+  // editores escriben UTF-8. Se intenta UTF-8 estricto y si no es válido, Windows-1252.
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  const cp1252 = new TextDecoder("windows-1252");
+  const dec = { decode: (b) => { try { return utf8.decode(b); } catch (e) { return cp1252.decode(b); } } };
 
   // ------------------------------------------------------------------ tempo map
   class TempoMap {

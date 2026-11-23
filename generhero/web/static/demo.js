@@ -331,14 +331,34 @@ const Demo = (() => {
     ctx.fillStyle = "#11141b"; ctx.fillRect(0, top - 10, W, bot - top + 20);
     ctx.strokeStyle = "#ff7a1a"; ctx.lineWidth = 2 * devicePixelRatio;
     ctx.beginPath(); ctx.moveTo(x0, top - 10); ctx.lineTo(x0, bot + 10); ctx.stroke();
+    // Letra como en el juego: las sílabas de una palabra van pegadas (sin el "-"), las palabras
+    // separadas por un espacio, y ninguna se pisa con la anterior.
+    ctx.font = `${15 * devicePixelRatio}px Segoe UI, sans-serif`;
+    const space = ctx.measureText(" ").width;
+    let penX = -Infinity, prevJoined = false;
+    const labels = [];
     for (const n of vis) {
       const xa = toX(n.t), xb = toX(n.end);
       const y = n.pitch == null ? (top + bot) / 2 : toY(n.pitch);
       const active = now >= n.t && now < n.end;
       ctx.fillStyle = n.pitch == null ? "#9aa3b2" : active ? "#ffb36b" : "#2f8cff";
       ctx.fillRect(xa, y - 6 * devicePixelRatio, Math.max(4, xb - xa), 12 * devicePixelRatio);
-      if (n.lyric && n.lyric !== "+") text(n.lyric.replace(/[#^]$/, ""), xa, bot + 34 * devicePixelRatio, 15, active ? "#fff" : "#9aa3b2", "left");
+      if (!n.lyric || n.lyric === "+") continue;
+      let s = n.lyric.replace(/[#^$]+$/, "").replace(/^\+/, "");
+      const joins = s.endsWith("-") || s.endsWith("=");
+      if (joins) s = s.slice(0, -1);
+      const x = Math.max(xa, penX + (prevJoined ? 0 : space));
+      const w = ctx.measureText(s).width;
+      labels.push({ s, x, w, joins, active });
+      penX = x + w;
+      prevJoined = joins;
     }
+    // si una sílaba queda separada de la siguiente de su palabra, lleva guion (ú- ni- co)
+    labels.forEach((l, i) => {
+      const nx = labels[i + 1];
+      const s = l.joins && nx && nx.x - (l.x + l.w) > 1 ? l.s + "-" : l.s;
+      text(s, l.x, bot + 34 * devicePixelRatio, 15, l.active ? "#fff" : "#9aa3b2", "left");
+    });
     // frase actual completa abajo
     const ph = (pv.vocal_phrases || []).find(([a, b]) => now >= a - 0.5 && now < b) || null;
     if (ph) {
