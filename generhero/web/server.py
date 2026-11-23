@@ -1,0 +1,251 @@
+"""Servidor local: subir canción (+ MIDI opcional), generar, descargar y probar el chart."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import threading
+import traceback
+import uuid
+from dataclasses import asdict
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from ..config import Options
+from ..model import DIFFICULTIES, INSTRUMENTS, SongMeta
+
+log = logging.getLogger("generhero.web")
+
+STATIC = Path(__file__).parent / "static"
+BASE = Path(os.environ.get("GENERHERO_HOME", Path.cwd() / "generhero_data"))
+JOBS_DIR = BASE / "jobs"
+OUTPUT_DIR = Path(os.environ.get("GENERHERO_OUTPUT", Path.cwd() / "output"))
+
+app = FastAPI(title="GenerHero")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+_jobs: dict[str, dict] = {}
+_gpu_lock = threading.Lock()  # un trabajo pesado a la vez
+
+
+def _save_upload(up: UploadFile, folder: Path, name: str | None = None) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    fname = name or Path(up.filename or "file").name
+    path = folder / fname
+    with path.open("wb") as f:
+        shutil.copyfileobj(up.file, f)
+    return path
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/capabilities")
+def capabilities():
+    from ..analysis.lyrics import whisper_available
+    from ..analysis.stems import demucs_available
+    from ..analysis.transcribe import basic_pitch_available
+    cuda = False
+    try:
+        import torch
+        cuda = bool(torch.cuda.is_available())
+    except Exception:
+        pass
+    return {
+        "instruments": INSTRUMENTS,
+        "difficulties": DIFFICULTIES,
+        "demucs": demucs_available(),
+        "basic_pitch": basic_pitch_available(),
+        "whisper": whisper_available(),
+        "cuda": cuda,
+        "output_dir": str(OUTPUT_DIR.resolve()),
+        "default_songs_dir": str(Path.home() / "Documents" / "Clone Hero" / "Songs"),
+    }
+
+
+# ------------------------------------------------------------------------------ MIDI
+@app.post("/api/midi/inspect")
+def midi_inspect(midi: UploadFile = File(...)):
+    from ..symbolic.midi_input import auto_assign, inspect_midi
+    token = uuid.uuid4().hex[:12]
+    path = _save_upload(midi, JOBS_DIR / "midi" / token, "reference.mid")
+    try:
+        infos = inspect_midi(path)
+    except Exception as e:
+        raise HTTPException(400, f"No se pudo leer el MIDI: {e}")
+    return {"token": token, "tracks": [asdict(i) for i in infos], "assign": auto_assign(infos)}
+
+
+# ------------------------------------------------------------------------------ trabajos
+def _run_job(job_id: str, audio: Path | None, midi: Path | None, meta: SongMeta,
+             opts: Options) -> None:
+    from ..pipeline import generate
+    job = _jobs[job_id]
+
+    def progress(p: float, msg: str) -> None:
+        job["progress"] = round(p, 1)
+        job["message"] = msg
+        job["log"].append(msg)
+
+    with _gpu_lock:
+        job["status"] = "running"
+        try:
+            res = generate(audio, OUTPUT_DIR, meta, opts, midi_path=midi, progress=progress)
+            job.update(status="done", folder=str(res.folder), zip=str(res.zip_path),
+                       report=res.report)
+            (JOBS_DIR / job_id / "preview.json").write_text(json.dumps(res.preview),
+                                                            encoding="utf-8")
+        except Exception as e:
+            log.exception("Fallo el trabajo %s", job_id)
+            job.update(status="error", error=f"{e}", trace=traceback.format_exc())
+
+
+@app.post("/api/jobs")
+def create_job(audio: UploadFile | None = File(None), midi: UploadFile | None = File(None),
+               midi_token: str | None = Form(None), meta: str = Form("{}"),
+               options: str = Form("{}")):
+    job_id = uuid.uuid4().hex[:12]
+    folder = JOBS_DIR / job_id
+    audio_path = _save_upload(audio, folder) if audio is not None and audio.filename else None
+    midi_path = None
+    if midi is not None and midi.filename:
+        midi_path = _save_upload(midi, folder, "reference.mid")
+    elif midi_token:
+        cand = JOBS_DIR / "midi" / Path(midi_token).name / "reference.mid"
+        if cand.exists():
+            midi_path = cand
+    if audio_path is None and midi_path is None:
+        raise HTTPException(400, "Subí un audio (y opcionalmente un MIDI).")
+    m = json.loads(meta or "{}")
+    o = json.loads(options or "{}")
+    song_meta = SongMeta(**{k: v for k, v in m.items() if k in SongMeta.__dataclass_fields__})
+    if not m.get("name") and audio_path is not None:
+        stem = audio_path.stem
+        if " - " in stem:
+            song_meta.artist, song_meta.name = [s.strip() for s in stem.split(" - ", 1)]
+        else:
+            song_meta.name = stem
+    opts = Options(**{k: v for k, v in o.items() if k in Options.__dataclass_fields__})
+    if opts.midi_track_map:
+        opts.midi_track_map = {k: int(v) for k, v in opts.midi_track_map.items() if v not in (None, "", -1, "-1")}
+    try:
+        opts.validate()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    _jobs[job_id] = {"id": job_id, "status": "queued", "progress": 0, "message": "En cola",
+                     "log": [], "name": song_meta.name, "artist": song_meta.artist}
+    threading.Thread(target=_run_job, args=(job_id, audio_path, midi_path, song_meta, opts),
+                     daemon=True).start()
+    return {"id": job_id}
+
+
+def _job(job_id: str) -> dict:
+    job = _jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "Trabajo no encontrado")
+    return job
+
+
+@app.get("/api/jobs/{job_id}")
+def job_status(job_id: str):
+    job = _job(job_id)
+    out = {k: v for k, v in job.items() if k not in ("trace",)}
+    out["log"] = job["log"][-30:]
+    return out
+
+
+@app.get("/api/jobs/{job_id}/preview")
+def job_preview(job_id: str):
+    p = JOBS_DIR / Path(job_id).name / "preview.json"
+    if not p.exists():
+        raise HTTPException(404, "Sin vista previa todavía")
+    return JSONResponse(json.loads(p.read_text(encoding="utf-8")))
+
+
+@app.get("/api/jobs/{job_id}/audio")
+def job_audio(job_id: str):
+    job = _job(job_id)
+    if job.get("status") != "done":
+        raise HTTPException(404, "Todavía no está listo")
+    f = Path(job["folder"]) / "song.ogg"
+    if not f.exists():
+        raise HTTPException(404, "Este chart no tiene audio")
+    return FileResponse(f, media_type="audio/ogg")
+
+
+@app.get("/api/jobs/{job_id}/stem/{name}")
+def job_stem(job_id: str, name: str):
+    job = _job(job_id)
+    f = Path(job["folder"]) / f"{Path(name).name}.ogg"
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="audio/ogg")
+
+
+@app.get("/api/jobs/{job_id}/download")
+def job_download(job_id: str):
+    job = _job(job_id)
+    if job.get("status") != "done":
+        raise HTTPException(404, "Todavía no está listo")
+    z = Path(job["zip"])
+    return FileResponse(z, filename=z.name, media_type="application/zip")
+
+
+@app.post("/api/jobs/{job_id}/install")
+def job_install(job_id: str, songs_dir: str = Form(...)):
+    """Copia la carpeta generada a la carpeta Songs de Clone Hero / YARG."""
+    job = _job(job_id)
+    if job.get("status") != "done":
+        raise HTTPException(400, "Todavía no está listo")
+    dest_root = Path(songs_dir).expanduser()
+    if not dest_root.exists():
+        raise HTTPException(400, f"No existe la carpeta: {dest_root}")
+    src = Path(job["folder"])
+    dest = dest_root / src.name
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest)
+    return {"installed": str(dest)}
+
+
+# ------------------------------------------------------------------------------ probar charts existentes
+@app.post("/api/preview-upload")
+def preview_upload(chart: UploadFile = File(...), audio: UploadFile | None = File(None)):
+    """Cargar un notes.mid / notes.chart (+ audio) para verlo y jugarlo en la demo."""
+    from ..formats.readers import read_any
+    from ..pipeline import chart_to_preview
+    job_id = "pv" + uuid.uuid4().hex[:10]
+    folder = JOBS_DIR / job_id
+    suffix = Path(chart.filename or "notes.mid").suffix.lower() or ".mid"
+    cpath = _save_upload(chart, folder, "notes" + suffix)
+    try:
+        ch = read_any(cpath)
+    except Exception as e:
+        raise HTTPException(400, f"No se pudo leer el chart: {e}")
+    (folder / "preview.json").write_text(json.dumps(chart_to_preview(ch)), encoding="utf-8")
+    job = {"id": job_id, "status": "done", "progress": 100, "message": "Chart cargado", "log": [],
+           "folder": str(folder), "zip": "", "name": ch.meta.name, "artist": ch.meta.artist}
+    if audio is not None and audio.filename:
+        _save_upload(audio, folder, "song" + (Path(audio.filename).suffix or ".ogg"))
+        src = next(folder.glob("song.*"))
+        if src.name != "song.ogg":
+            src.rename(folder / "song.ogg")
+    _jobs[job_id] = job
+    return {"id": job_id}
+
+
+def main(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> None:
+    import uvicorn
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if open_browser:
+        import webbrowser
+        threading.Timer(1.5, lambda: webbrowser.open(f"http://{host}:{port}")).start()
+    uvicorn.run(app, host=host, port=port, log_level="warning")

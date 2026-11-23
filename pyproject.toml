@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "generhero"
+version = "0.1.0"
+description = "Generador automático de charts para Clone Hero / YARG / Rock Band"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "scipy",
+    "librosa>=0.10",
+    "soundfile>=0.12",
+    "mido>=1.3",
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "pydantic>=2",
+]
+
+[project.optional-dependencies]
+# Separación de stems (GPU recomendada). Instalar torch con CUDA antes, ver README.
+stems = ["demucs>=4.0"]
+# Letras automáticas
+lyrics = ["faster-whisper"]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+generhero = "generhero.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["generhero*"]
+
+[tool.setuptools.package-data]
+generhero = ["web/static/*", "profiles/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

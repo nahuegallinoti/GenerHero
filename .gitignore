@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.egg-info/
+output/
+generhero_data/
+scratch_*
+.pytest_cache/
+.claude/
+*.mp3
+*.ogg
+*.wav
+*.opus
+.vercel/

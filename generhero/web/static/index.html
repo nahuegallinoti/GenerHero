@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GenerHero</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">◆</span> GenerHero <small>charts para Clone Hero · YARG · Rock Band</small></div>
+  <div id="caps" class="caps"></div>
+</header>
+
+<main>
+  <!-- 1. Canción -->
+  <section class="card" id="step-song">
+    <h2><span class="num">1</span> Canción</h2>
+    <label class="drop" id="audio-drop">
+      <input type="file" id="audio" accept=".mp3,.ogg,.wav,.flac,.opus,.m4a,audio/*" hidden>
+      <div class="drop-text"><b>Arrastrá el audio acá</b> o hacé clic para elegirlo<br><small>mp3 · ogg · wav · flac · opus</small></div>
+      <div class="drop-file" id="audio-name"></div>
+    </label>
+    <div class="grid meta">
+      <label>Título<input id="m-name" placeholder="Nombre de la canción"></label>
+      <label>Artista<input id="m-artist" placeholder="Artista"></label>
+      <label>Álbum<input id="m-album"></label>
+      <label>Año<input id="m-year" maxlength="4"></label>
+      <label>Género<input id="m-genre" value="rock"></label>
+      <label>Charter<input id="m-charter" value="GenerHero"></label>
+    </div>
+  </section>
+
+  <!-- 2. MIDI opcional -->
+  <section class="card" id="step-midi">
+    <h2><span class="num">2</span> MIDI de referencia <span class="tag">opcional</span></h2>
+    <p class="hint">Con un MIDI de la canción el chart sale <b>mucho más fiel</b> (notas exactas). Sin MIDI, se transcribe del audio con IA.
+      Buscá uno acá, bajalo y arrastralo abajo:</p>
+    <div class="midi-search">
+      <input id="midi-q" placeholder="artista + título">
+      <div class="links" id="midi-links"></div>
+    </div>
+    <details class="tips">
+      <summary>¿Qué MIDI sirve?</summary>
+      <ul>
+        <li>Un MIDI <b>multipista</b> (una pista por instrumento). La batería va en el canal 10 (estándar General MIDI).</li>
+        <li>Cuanto más completo, mejor: lo ideal es una transcripción de la versión original (mismo tempo y estructura).</li>
+        <li>¿Encontraste un <b>Guitar Pro</b> (Songsterr / Ultimate Guitar)? Abrilo en <a href="https://www.tuxguitar.app/" target="_blank" rel="noopener">TuxGuitar</a> o <a href="https://musescore.org/" target="_blank" rel="noopener">MuseScore</a> (gratis) y exportalo como MIDI.</li>
+        <li>No hace falta que esté sincronizado: la app lo alinea sola con el audio.</li>
+      </ul>
+    </details>
+    <label class="drop small" id="midi-drop">
+      <input type="file" id="midi" accept=".mid,.midi" hidden>
+      <div class="drop-text"><b>Arrastrá el .mid acá</b> o hacé clic</div>
+      <div class="drop-file" id="midi-name"></div>
+    </label>
+    <div id="midi-tracks" class="midi-tracks"></div>
+  </section>
+
+  <!-- 3. Instrumentos -->
+  <section class="card" id="step-opts">
+    <h2><span class="num">3</span> Instrumentos y dificultades</h2>
+    <div class="chips" id="inst-chips"></div>
+    <div class="chips" id="diff-chips"></div>
+    <div class="row">
+      <span class="lbl">Formato</span>
+      <label class="chk"><input type="checkbox" id="f-mid" checked> notes.mid <small>(recomendado)</small></label>
+      <label class="chk"><input type="checkbox" id="f-chart"> notes.chart</label>
+    </div>
+    <details class="adv">
+      <summary>Opciones avanzadas</summary>
+      <div class="grid">
+        <label class="chk"><input type="checkbox" id="o-stems" checked> Separar instrumentos con IA (Demucs)</label>
+        <label class="chk"><input type="checkbox" id="o-export-stems"> Exportar stems (guitar.ogg, bass.ogg…)</label>
+        <label class="chk"><input type="checkbox" id="o-double-kick" checked> Doble bombo en Expert+ (2x kick)</label>
+        <label class="chk"><input type="checkbox" id="o-dynamics"> Acentos y ghost notes en batería</label>
+        <label class="chk"><input type="checkbox" id="o-open"> Notas open en bajo (sólo CH/YARG)</label>
+        <label class="chk"><input type="checkbox" id="o-taps"> Tap notes en pasajes muy rápidos</label>
+        <label class="chk"><input type="checkbox" id="o-leadin" checked> Agregar silencio inicial si la música arranca de golpe</label>
+        <label class="chk"><input type="checkbox" id="o-whisper" checked> Letra automática (Whisper)</label>
+        <label>BPM aproximado <small>(si el tempo sale al doble o a la mitad)</small><input id="o-bpm" type="number" min="30" max="400" placeholder="auto"></label>
+        <label>Idioma de la letra<select id="o-lang"><option value="">auto</option><option value="es">español</option><option value="en">inglés</option><option value="pt">portugués</option></select></label>
+      </div>
+      <label class="block">Letra (opcional, una línea por frase; si la pegás, se usa en vez de Whisper)
+        <textarea id="o-lyrics" rows="5" placeholder="Pegá la letra acá…"></textarea></label>
+    </details>
+    <button class="primary big" id="go">Generar chart</button>
+    <div id="progress" class="progress hidden">
+      <div class="bar"><div id="bar-fill"></div></div>
+      <div id="progress-msg" class="pmsg"></div>
+    </div>
+    <p class="hint small-note">¿Ya tenés un chart (tuyo o de la comunidad) y querés probarlo? <a href="#" id="open-existing">Abrir un chart existente en la demo</a></p>
+    <input type="file" id="existing-chart" accept=".mid,.chart" hidden>
+    <input type="file" id="existing-audio" accept="audio/*,.ogg,.opus,.mp3,.wav" hidden>
+  </section>
+
+  <!-- 4. Resultado + demo -->
+  <section class="card hidden" id="step-result">
+    <h2><span class="num">4</span> Probalo</h2>
+    <div class="result-actions" id="result-actions">
+      <a class="btn primary" id="dl" href="#">Descargar .zip</a>
+      <div class="install">
+        <input id="songs-dir" placeholder="Carpeta Songs de Clone Hero / YARG">
+        <button class="btn" id="install">Copiar a mi juego</button>
+      </div>
+    </div>
+    <div id="summary" class="summary"></div>
+
+    <div class="demo">
+      <div class="demo-bar">
+        <select id="d-inst"></select>
+        <select id="d-diff"></select>
+        <div class="seg" id="d-mode">
+          <button data-mode="auto" class="on">Autoplay</button>
+          <button data-mode="play">Jugar</button>
+        </div>
+        <button class="btn" id="d-play">▶ Play</button>
+        <label class="mini">Velocidad<input type="range" id="d-speed" min="0.6" max="2.4" step="0.1" value="1.2"></label>
+        <label class="mini">Calibración<input type="number" id="d-latency" value="0" step="10" style="width:64px"> ms</label>
+      </div>
+      <div class="stage">
+        <canvas id="highway" width="900" height="560"></canvas>
+        <div class="hud">
+          <div id="hud-score">0</div>
+          <div id="hud-streak"></div>
+          <div id="hud-acc"></div>
+          <div id="hud-section"></div>
+        </div>
+      </div>
+      <input type="range" id="d-seek" min="0" max="1000" value="0" class="seek">
+      <div class="keys" id="d-keys"></div>
+      <audio id="d-audio" preload="auto"></audio>
+    </div>
+
+    <details class="issues-box">
+      <summary id="issues-title">Informe de validación</summary>
+      <div id="issues"></div>
+    </details>
+  </section>
+</main>
+<footer>Los charts generados son un punto de partida: para dejarlos perfectos, abrilos en <a href="https://github.com/FireFox2000000/Moonscraper-Chart-Editor" target="_blank" rel="noopener">Moonscraper</a>.</footer>
+<script src="/static/demo.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

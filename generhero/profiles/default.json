@@ -1,0 +1,63 @@
+{
+  "_doc": "Perfiles de reducción por dificultad (convenciones RBN/C3). Las unidades *_beats son negras (1.0 = negra, 0.5 = corchea, 0.25 = semicorchea). Los *_sec son pisos absolutos para tempos rápidos. 'slow_bpm': por debajo de este tempo se permite la mitad del gap mínimo.",
+  "five_lane": {
+    "expert": {
+      "lanes": 5, "max_chord": 3, "min_gap_beats": 0.0, "min_gap_sec": 0.0, "max_run": 0,
+      "allow_hopo": true, "allow_tap": true, "min_sustain_beats": 0.5, "sustain_gap_beats": 0.25,
+      "slow_bpm": 0, "grid_beats": 0.0
+    },
+    "hard": {
+      "lanes": 5, "max_chord": 2, "min_gap_beats": 0.5, "min_gap_sec": 0.12, "max_run": 7,
+      "allow_hopo": true, "allow_tap": false, "min_sustain_beats": 0.5, "sustain_gap_beats": 0.5,
+      "slow_bpm": 90, "grid_beats": 0.0
+    },
+    "medium": {
+      "lanes": 4, "max_chord": 2, "min_gap_beats": 0.5, "min_gap_sec": 0.2, "max_run": 3,
+      "allow_hopo": false, "allow_tap": false, "min_sustain_beats": 1.0, "sustain_gap_beats": 1.0,
+      "slow_bpm": 0, "grid_beats": 0.5
+    },
+    "easy": {
+      "lanes": 3, "max_chord": 1, "min_gap_beats": 1.0, "min_gap_sec": 0.38, "max_run": 0,
+      "allow_hopo": false, "allow_tap": false, "min_sustain_beats": 1.0, "sustain_gap_beats": 1.0,
+      "slow_bpm": 0, "grid_beats": 1.0
+    }
+  },
+  "drums": {
+    "expert": {
+      "max_hands": 2, "max_gems": 3, "kick_with_hand": true, "kick_with_two_hands": true,
+      "kick_min_gap_beats": 0.0, "hand_min_gap_beats": 0.0, "cymbal_min_gap_beats": 0.0,
+      "min_gap_sec": 0.0, "double_kick_interval_sec": 0.18, "grid_beats": 0.0
+    },
+    "hard": {
+      "max_hands": 2, "max_gems": 2, "kick_with_hand": true, "kick_with_two_hands": false,
+      "kick_min_gap_beats": 0.5, "hand_min_gap_beats": 0.5, "cymbal_min_gap_beats": 0.5,
+      "min_gap_sec": 0.11, "double_kick_interval_sec": 0.0, "grid_beats": 0.0
+    },
+    "medium": {
+      "max_hands": 2, "max_gems": 2, "kick_with_hand": true, "kick_with_two_hands": false,
+      "kick_min_gap_beats": 1.0, "hand_min_gap_beats": 0.5, "cymbal_min_gap_beats": 1.0,
+      "min_gap_sec": 0.2, "double_kick_interval_sec": 0.0, "grid_beats": 0.5
+    },
+    "easy": {
+      "max_hands": 1, "max_gems": 1, "kick_with_hand": false, "kick_with_two_hands": false,
+      "kick_min_gap_beats": 2.0, "hand_min_gap_beats": 1.0, "cymbal_min_gap_beats": 1.0,
+      "min_gap_sec": 0.35, "double_kick_interval_sec": 0.0, "grid_beats": 1.0
+    }
+  },
+  "star_power": {
+    "seconds_between": 22.0,
+    "min_beats": 4,
+    "max_beats": 8
+  },
+  "drum_fills": {
+    "min_measures_between": 4,
+    "skip_first_measures": 4,
+    "length_beats": 2
+  },
+  "vocals": {
+    "phrase_gap_sec": 0.45,
+    "max_phrase_beats": 16,
+    "min_note_sec": 0.08
+  },
+  "lead_in_sec": 2.5
+}
