@@ -30,7 +30,7 @@ OUTPUT_DIR = Path(os.environ.get("GENERHERO_OUTPUT", Path.cwd() / "output"))
 
 # Páginas que pueden usar este generador local: la propia PC y la web publicada.
 # Se pueden agregar más con la variable GENERHERO_ALLOWED_ORIGINS (separadas por coma).
-PUBLISHED_ORIGINS: list[str] = []
+PUBLISHED_ORIGINS: list[str] = ["https://generhero.vercel.app"]
 ALLOWED_ORIGINS = PUBLISHED_ORIGINS + [
     o.strip() for o in os.environ.get("GENERHERO_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 LOCAL_ORIGIN_RE = r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?"
