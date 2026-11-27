@@ -12,6 +12,13 @@ El diseño y las reglas de charting están en [PROMPT.md](PROMPT.md).
 Requiere Python 3.10+ (probado con 3.11). Con GPU NVIDIA la separación de instrumentos es
 mucho más rápida.
 
+**Forma rápida:** doble clic en **`iniciar.bat`**. Si no existe `.venv` (por ejemplo al clonar
+el repo en otra PC) o está roto, lo crea e instala las dependencias solo. Para los extras de IA,
+doble clic en **`instalar-ia.bat`**: detecta la GPU y elige la build de PyTorch (CUDA 12.8
+para la serie RTX 50, CUDA 12.1 para las anteriores, CPU si no hay NVIDIA).
+
+Manual:
+
 ```powershell
 python -m venv .venv
 ```
