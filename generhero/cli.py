@@ -11,10 +11,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
 from .model import DIFFICULTIES, INSTRUMENTS
+from .song_names import AudioName, parse_audio_name
 
 
 def _csv(s: str) -> list[str]:
@@ -26,13 +28,9 @@ def cmd_generate(a) -> int:
     from .model import SongMeta
     from .pipeline import generate
     audio = Path(a.audio) if a.audio else None
-    name, artist = a.title, a.artist
-    if audio and (not name or not artist) and " - " in audio.stem:
-        ar, ti = audio.stem.split(" - ", 1)
-        from .analysis.lyrics_online import clean_title
-        name, artist = name or clean_title(ti.strip()), artist or ar.strip()
-    meta = SongMeta(name=name or (audio.stem if audio else "Song"), artist=artist or "Unknown",
-                    album=a.album or "", year=a.year or "", genre=a.genre, charter=a.charter)
+    inferred = parse_audio_name(audio.stem) if audio else AudioName("Song")
+    meta = SongMeta(name=a.title or inferred.title, artist=a.artist or inferred.artist or "Unknown",
+                    album=a.album or inferred.album, year=a.year or "", genre=a.genre, charter=a.charter)
     opts = Options(instruments=_csv(a.instruments), difficulties=_csv(a.difficulties),
                    formats=_csv(a.format), use_stems=not a.no_stems, export_stems=a.export_stems,
                    use_whisper=not a.no_whisper, fetch_lyrics=not a.no_lyrics_search,
@@ -164,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING)
     if not getattr(a, "fn", None):
         a = p.parse_args(["ui"] + (argv or []))
+    # Los modelos públicos se descargan de forma anónima, incluso con una sesión guardada.
+    os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     return a.fn(a)
 
 

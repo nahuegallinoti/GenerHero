@@ -53,6 +53,10 @@ Doble clic en **`iniciar.bat`**, o en PowerShell:
 
 Se abre `http://127.0.0.1:8765`. Los charts generados quedan en `output\`.
 
+GenerHero procesa el audio en tu PC. Demucs y Whisper descargan modelos públicos de forma
+anónima y reutilizan la caché local. La búsqueda de letras usa LRCLIB, que es gratuito y
+accesible sin cuenta.
+
 ## Cómo funciona
 
 1. **Canción**: arrastrás el audio (mp3/ogg/wav/flac/opus). Título y artista se completan

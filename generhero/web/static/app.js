@@ -12,6 +12,7 @@ const API = IS_LOCAL ? "" : LOCAL_API;
 
 const state = {
   audio: null, midi: null, midiToken: null, midiTracks: [], midiAssign: {},
+  audioMetadata: null, inferredMetadata: {},
   instruments: new Set(["guitar", "bass", "drums", "vocals"]),
   difficulties: new Set(["expert", "hard", "medium", "easy"]),
   jobId: null, caps: null, connected: false, objectUrls: [],
@@ -92,39 +93,71 @@ function setupDrop(dropSel, inputSel, onFiles) {
 setupDrop("#audio-drop", "#audio", ([f]) => {
   state.audio = f;
   $("#audio-name").textContent = f.name;
-  const base = f.name.replace(/\.[^.]+$/, "").replace(/\s*[([].*?(video|official|oficial|audio|lyric).*?[)\]]/gi, "").trim();
-  const parts = base.split(" - ");
-  if (parts.length >= 2) {
-    if (!$("#m-artist").value) $("#m-artist").value = parts[0].trim();
-    if (!$("#m-name").value) $("#m-name").value = parts.slice(1).join(" - ").trim();
-  } else if (!$("#m-name").value) $("#m-name").value = base;
-  updateMidiLinks();
+  state.audioMetadata = fillAudioMetadata(f);
   // duración (para elegir la versión correcta de la letra)
   state.audioDuration = null;
   try {
     const probe = new Audio();
     probe.preload = "metadata";
-    probe.onloadedmetadata = () => { state.audioDuration = probe.duration; URL.revokeObjectURL(probe.src); };
+    probe.onloadedmetadata = () => {
+      if (state.audio === f) state.audioDuration = probe.duration;
+      URL.revokeObjectURL(probe.src);
+    };
+    probe.onerror = () => URL.revokeObjectURL(probe.src);
     probe.src = URL.createObjectURL(f);
   } catch (e) {}
 });
 
+const AUDIO_FIELDS = { title: "#m-name", artist: "#m-artist", album: "#m-album" };
+for (const [key, selector] of Object.entries(AUDIO_FIELDS)) {
+  $(selector).addEventListener("input", () => { delete state.inferredMetadata[key]; });
+}
+
+async function fillAudioMetadata(file) {
+  let metadata;
+  try {
+    const q = new URLSearchParams({ filename: file.name });
+    const r = await api(`/api/audio/metadata?${q}`, { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) throw new Error(r.status);
+    metadata = await r.json();
+  } catch {
+    // Autocompletado básico cuando el generador local todavía no responde.
+    const base = file.name.replace(/\.[^.]+$/, "").replace(/\s*[([].*?(video|official|oficial|audio|lyric).*?[)\]]/gi, "").trim();
+    const [first, ...rest] = base.split(" - ");
+    metadata = rest.length ? { artist: first.trim(), title: rest.join(" - ").trim() } : { title: base };
+  }
+  if (state.audio !== file) return;
+  for (const [key, selector] of Object.entries(AUDIO_FIELDS)) {
+    const field = $(selector);
+    if (!field.value || field.value === state.inferredMetadata[key]) {
+      field.value = metadata[key] || "";
+      state.inferredMetadata[key] = field.value;
+    }
+  }
+  updateMidiLinks();
+}
+
 // ------------------------------------------------------------------ letra original
 async function searchLyrics() {
-  const title = $("#m-name").value.trim(), artist = $("#m-artist").value.trim();
   const st = $("#lyrics-status");
-  if (!title) { st.textContent = "Completá el título (y mejor también el artista) para buscar la letra."; return; }
-  if (!state.connected) { st.textContent = "La búsqueda de letras la hace el GenerHero de tu PC: abrilo primero."; return; }
-  st.textContent = "Buscando la letra…";
   $("#lyrics-search").disabled = true;
   try {
+    const audio = state.audio;
+    await state.audioMetadata;
+    if (state.audio !== audio) return;
+    const title = $("#m-name").value.trim(), artist = $("#m-artist").value.trim();
+    if (!title) { st.textContent = "Completá el título (y mejor también el artista) para buscar la letra."; return; }
+    if (!state.connected) { st.textContent = "La búsqueda de letras la hace el GenerHero de tu PC: abrilo primero."; return; }
+    st.textContent = "Buscando la letra…";
     const q = new URLSearchParams({ artist, title });
     if (state.audioDuration) q.set("duration", Math.round(state.audioDuration));
     const r = await api(`/api/lyrics?${q}`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
+    if (state.audio !== audio) return;
     if (!d.found) {
-      st.innerHTML = `No se encontró «${escapeHtml(artist)} - ${escapeHtml(d.title)}». Revisá título/artista o pegá la letra a mano.`;
+      const song = [d.artist ?? artist, d.title].filter(Boolean).join(" - ");
+      st.textContent = `No se encontró «${song}». Revisá título/artista o pegá la letra a mano.`;
       return;
     }
     $("#o-lyrics").value = d.text;
@@ -193,6 +226,10 @@ $("#go").addEventListener("click", async () => {
   if (!state.connected) { loadCaps(); return; }
   if (!state.audio) { alert("Primero cargá el audio de la canción."); return; }
   if (!state.instruments.size || !state.difficulties.size) { alert("Elegí al menos un instrumento y una dificultad."); return; }
+  const audio = state.audio;
+  $("#go").disabled = true;
+  await state.audioMetadata;
+  if (state.audio !== audio) { $("#go").disabled = false; return; }
   const formats = [];
   if ($("#f-mid").checked) formats.push("mid");
   if ($("#f-chart").checked) formats.push("chart");
@@ -217,7 +254,6 @@ $("#go").addEventListener("click", async () => {
   if (state.midiToken) fd.append("midi_token", state.midiToken);
   fd.append("meta", JSON.stringify(meta));
   fd.append("options", JSON.stringify(options));
-  $("#go").disabled = true;
   $("#progress").classList.remove("hidden");
   setProgress(1, "Subiendo archivos…");
   let r;

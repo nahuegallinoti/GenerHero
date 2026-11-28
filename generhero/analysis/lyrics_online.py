@@ -23,14 +23,14 @@ from difflib import SequenceMatcher
 import numpy as np
 
 from ..model import LyricWord, NoteEvent
+from ..song_names import clean_title as clean_title
+from ..song_names import lyrics_identity
 
 log = logging.getLogger(__name__)
 
 LRCLIB = "https://lrclib.net/api"
 USER_AGENT = "GenerHero/0.2 (generador de charts para Clone Hero/YARG)"
 
-_JUNK = re.compile(r"\s*[\(\[][^\)\]]*(video|vídeo|oficial|official|lyric|letra|audio|hd|4k|"
-                   r"remaster|visualizer|mv|clip)[^\)\]]*[\)\]]", re.I)
 _LRC_TIME = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
 _LIVE = re.compile(r"live|en vivo|unplugged|ac[uú]stico|directo|karaoke|instrumental", re.I)
 
@@ -47,12 +47,6 @@ class OnlineLyrics:
     synced: bool
     source: str  # p.ej. "LRCLIB #1887960 (Cuatro Caminos)"
     plain: str
-
-
-def clean_title(title: str) -> str:
-    t = _JUNK.sub("", title or "")
-    t = re.sub(r"\s*[-–|]\s*(video|lyric|letra|audio).*$", "", t, flags=re.I)
-    return t.strip()
 
 
 def parse_lrc(text: str) -> list[LyricLine]:
@@ -115,8 +109,7 @@ def _score(c: dict, duration: float | None, title: str) -> float:
 def fetch_lyrics(artist: str, title: str, duration: float | None = None,
                  timeout: float = 8.0) -> OnlineLyrics | None:
     """Busca la letra en LRCLIB. Devuelve None si no la encuentra (o no hay internet)."""
-    title = clean_title(title)
-    artist = (artist or "").strip()
+    artist, title = lyrics_identity(artist, title)
     if not title or title.lower() == "unknown":
         return None
     cands: list[dict] = []

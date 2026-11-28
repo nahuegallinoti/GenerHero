@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..config import Options
 from ..model import DIFFICULTIES, INSTRUMENTS, SongMeta
+from ..song_names import lyrics_identity, parse_audio_name
 
 log = logging.getLogger("generhero.web")
 
@@ -113,13 +114,19 @@ def _compute_capabilities() -> dict:
 
 
 # ------------------------------------------------------------------------------ letra
+@app.get("/api/audio/metadata")
+def audio_metadata(filename: str):
+    return asdict(parse_audio_name(Path(filename).stem))
+
+
 @app.get("/api/lyrics")
 def lyrics(artist: str = "", title: str = "", duration: float | None = None):
     """Busca la letra original (LRCLIB) para mostrarla y editarla antes de generar."""
-    from ..analysis.lyrics_online import clean_title, fetch_lyrics, lines_to_text
+    from ..analysis.lyrics_online import fetch_lyrics, lines_to_text
     found = fetch_lyrics(artist, title, duration)
     if not found:
-        return {"found": False, "title": clean_title(title), "artist": artist}
+        artist, title = lyrics_identity(artist, title)
+        return {"found": False, "title": title, "artist": artist}
     return {"found": True, "synced": found.synced, "source": found.source,
             "text": lines_to_text(found.lines), "lines": len([l for l in found.lines if l.text])}
 
@@ -181,14 +188,13 @@ def create_job(audio: UploadFile | None = File(None), midi: UploadFile | None = 
     m = json.loads(meta or "{}")
     o = json.loads(options or "{}")
     song_meta = SongMeta(**{k: v for k, v in m.items() if k in SongMeta.__dataclass_fields__})
-    if not m.get("name") and audio_path is not None:
-        stem = audio_path.stem
-        if " - " in stem:
-            song_meta.artist, song_meta.name = [s.strip() for s in stem.split(" - ", 1)]
-        else:
-            song_meta.name = stem
-        from ..analysis.lyrics_online import clean_title
-        song_meta.name = clean_title(song_meta.name) or song_meta.name
+    if audio_path is not None and not m.get("name"):
+        inferred = parse_audio_name(audio_path.stem)
+        song_meta.name = inferred.title
+        if inferred.artist and song_meta.artist in ("", "Unknown"):
+            song_meta.artist = inferred.artist
+        if not song_meta.album:
+            song_meta.album = inferred.album
     opts = Options(**{k: v for k, v in o.items() if k in Options.__dataclass_fields__})
     if opts.midi_track_map:
         opts.midi_track_map = {k: int(v) for k, v in opts.midi_track_map.items() if v not in (None, "", -1, "-1")}

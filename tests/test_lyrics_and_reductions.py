@@ -1,13 +1,16 @@
 """Letra original (LRC + alineación), nivel métrico del tempo y reglas de reducción."""
 import numpy as np
+import pytest
 
-from generhero.analysis.lyrics_online import align_lyrics, clean_title, lines_to_text, parse_lrc
+from generhero.analysis import lyrics_online
+from generhero.analysis.lyrics_online import align_lyrics, lines_to_text, parse_lrc
 from generhero.analysis.tempo import coherent_constant_beats
 from generhero.charting.five_lane import reduce_five_lane, select_notes
 from generhero.charting.metric import Metric, drop_isolated_fine
 from generhero.charting.vocals import chart_vocals_aligned
 from generhero.config import load_profile
 from generhero.model import GuitarNote, LyricWord, NoteEvent, TempoMap
+from generhero.song_names import AudioName, clean_title, parse_audio_name
 
 LRC = """[ar:Alguien]
 [00:10.00] Hola mundo
@@ -23,6 +26,40 @@ def test_parse_lrc_and_clean_title():
     assert [l.start for l in parse_lrc("uno\ndos")] == [None, None]
     assert clean_title("Eres (Video Oficial)") == "Eres"
     assert clean_title("Song [Official Lyric Video]") == "Song"
+
+
+@pytest.mark.parametrize(("stem", "expected"), [
+    ("12. I Wanna Be Yours - Arctic Monkeys - AM +lyrics",
+     AudioName("I Wanna Be Yours", "Arctic Monkeys", "AM")),
+    ("03. The Adults Are Talking — The Strokes — The New Abnormal",
+     AudioName("The Adults Are Talking", "The Strokes", "The New Abnormal")),
+    ("01 - blink-182 - All the Small Things (Official Video)",
+     AudioName("All the Small Things", "blink-182")),
+    ("Artist - Song - Part II", AudioName("Song - Part II", "Artist")),
+    ("99 Luftballons", AudioName("99 Luftballons")),
+    ("Song (Radio Edit) +lyrics", AudioName("Song (Radio Edit)")),
+])
+def test_parse_audio_name(stem, expected):
+    assert parse_audio_name(stem) == expected
+
+
+@pytest.mark.parametrize(("artist", "title"), [
+    ("12. I Wanna Be Yours", "Arctic Monkeys - AM +lyrics"),
+    ("", "12. I Wanna Be Yours - Arctic Monkeys - AM +lyrics"),
+    ("Arctic Monkeys", "12. I Wanna Be Yours - Arctic Monkeys - AM +lyrics"),
+])
+def test_lyrics_search_normalizes_filename_fields(monkeypatch, artist, title):
+    def get_lyrics(path, params, timeout):
+        assert params["artist_name"] == "Arctic Monkeys"
+        assert params["track_name"] == "I Wanna Be Yours"
+        if path == "get":
+            assert params["duration"] == 184
+            return {"id": 1, "syncedLyrics": "[00:10.00] Ejemplo"}
+        return []
+
+    monkeypatch.setattr(lyrics_online, "_get", get_lyrics)
+    found = lyrics_online.fetch_lyrics(artist, title, 184)
+    assert found and found.lines[0].text == "Ejemplo"
 
 
 def test_align_uses_original_text_and_fixes_offset():
