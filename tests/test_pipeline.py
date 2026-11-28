@@ -4,6 +4,15 @@ from generhero.model import SongMeta
 from generhero.pipeline import generate
 
 
+def test_estimated_parts_exclude_midi_and_missing_parts():
+    from types import SimpleNamespace
+    from generhero.pipeline import estimated_audio_parts
+
+    chart = SimpleNamespace(tracks={"guitar": object(), "bass": object()}, vocals=[object()])
+    assert estimated_audio_parts(chart, {"guitar": [object()], "drums": [object()]}) == ["bass", "vocals"]
+    assert estimated_audio_parts(SimpleNamespace(tracks={}, vocals=[]), {}) == []
+
+
 def test_audio_only_pipeline(song_files, midi_result, tmp_path):
     audio, _, truth = song_files
     res = generate(audio, tmp_path, SongMeta(name="Audio", artist="Test"),
@@ -11,12 +20,8 @@ def test_audio_only_pipeline(song_files, midi_result, tmp_path):
                    progress=lambda p, m: None)
     assert (res.folder / "notes.mid").exists()
     assert abs(res.chart.tempo_map.tempos[-1].bpm - 120) < 1.0
-    pad_gen = res.report.get("lead_in_padding_sec", 0)
-    pad_ref = midi_result.report.get("lead_in_padding_sec", 0)
-    ev = evaluate(res.chart, midi_result.chart, tol=0.05, offset=pad_ref - pad_gen)
-    # la guitarra y el hi-hat del audio sintético deben detectarse casi completos
-    assert ev["guitar"]["expert"]["recall"] > 0.8
-    assert ev["drums"]["expert"]["yellow"]["recall"] > 0.6
+    assert not res.chart.tracks
+    assert any("HPSS no identifica" in w for w in res.report["warnings"])
     assert not [i for i in res.issues if i.severity == "error"]
 
 

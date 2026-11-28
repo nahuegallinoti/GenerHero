@@ -258,6 +258,9 @@ def _overlaps(events: list[NoteEvent], a: float, b: float) -> list[tuple[NoteEve
     return out
 
 
+PITCH_SNAP_SEC = 0.15  # tolerancia de alineación letra/voz para tomar una altura vecina
+
+
 def _fit_pitch(p: int) -> int:
     while p < 36:
         p += 12
@@ -319,11 +322,15 @@ def chart_vocals_aligned(events: list[NoteEvent], words: list[LyricWord], line_o
                     tot[e.pitch] = tot.get(e.pitch, 0) + ov
                 pitch = _fit_pitch(max(tot, key=tot.get))
             else:
+                # Sin voz detectada en la sílaba: sólo se toma la altura de una nota cantada
+                # que empiece/termine a <= PITCH_SNAP_SEC (desfase de alineación). Si no hay,
+                # la sílaba queda hablada ("#", sin altura) en vez de inventar una altura que
+                # no se oye (antes se heredaba de hasta 1 s o de la nota anterior).
                 near = min(events, key=lambda e: min(abs(e.start - a), abs(e.end - a)), default=None)
-                if near is not None and min(abs(near.start - a), abs(near.end - a)) < 1.0:
+                if near is not None and min(abs(near.start - a), abs(near.end - a)) <= PITCH_SNAP_SEC:
                     pitch = _fit_pitch(near.pitch)
                 else:
-                    pitch = last_pitch
+                    pitch = None
             last_pitch = pitch if pitch is not None else last_pitch
             raw.append((a, b, pitch, syl, li))
 

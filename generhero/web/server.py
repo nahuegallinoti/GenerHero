@@ -151,7 +151,8 @@ def _run_job(job_id: str, audio: Path | None, midi: Path | None, meta: SongMeta,
     with _gpu_lock:
         job["status"] = "running"
         try:
-            res = generate(audio, OUTPUT_DIR, meta, opts, midi_path=midi, progress=progress)
+            res = generate(audio, OUTPUT_DIR, meta, opts, midi_path=midi, progress=progress,
+                           mix_out=JOBS_DIR / job_id / ORIGINAL_MIX)
             job.update(status="done", folder=str(res.folder), zip=str(res.zip_path),
                        report=res.report)
             (JOBS_DIR / job_id / "preview.json").write_text(json.dumps(res.preview),
@@ -230,16 +231,87 @@ def job_audio(job_id: str):
     job = _job(job_id)
     if job.get("status") != "done":
         raise HTTPException(404, "Todavía no está listo")
-    f = Path(job["folder"]) / "song.ogg"
+    folder = Path(job["folder"])
+    f = folder / "song.ogg"
     if not f.exists():
         raise HTTPException(404, "Este chart no tiene audio")
+    stems = [folder / f"{n}.ogg" for n in STEM_FILES if (folder / f"{n}.ogg").exists()]
+    if stems:
+        # Con stems exportados, song.ogg es sólo el resto ("other"). Preferir la mezcla
+        # original que escribió el pipeline; si no existe (carpeta generada antes de este
+        # cambio), reconstruirla sumando stems: es una APROXIMACIÓN (separación estimada +
+        # segunda compresión Vorbis), no el MP3 original.
+        orig = JOBS_DIR / Path(job_id).name / ORIGINAL_MIX
+        f = orig if orig.exists() else _full_mix(f, stems,
+                                                 JOBS_DIR / Path(job_id).name / "full_mix.ogg")
     return FileResponse(f, media_type="audio/ogg")
+
+
+STEM_FILES = ("guitar", "rhythm", "bass", "keys", "drums", "vocals")
+ORIGINAL_MIX = "original_mix.ogg"  # fuera de la carpeta de la canción: no entra en el .zip
+
+
+def _read_audio(path: Path) -> tuple["np.ndarray", int]:
+    import numpy as np
+    import soundfile as sf
+    with sf.SoundFile(str(path)) as fh:
+        sr = fh.samplerate
+        blocks = [b.copy() for b in fh.blocks(blocksize=65536, dtype="float32", always_2d=True)]
+    data = np.concatenate(blocks) if blocks else np.zeros((0, 2), dtype=np.float32)
+    if data.shape[1] == 1:
+        data = np.repeat(data, 2, axis=1)
+    return data[:, :2], sr
+
+
+def _full_mix(song: Path, stems: list[Path], cache: Path) -> Path:
+    """song.ogg + stems sumados (cacheado por trabajo)."""
+    newest = max(p.stat().st_mtime for p in [song, *stems])
+    if cache.exists() and cache.stat().st_mtime >= newest:
+        return cache
+    from ..analysis.audio import write_ogg
+    mix, sr = _read_audio(song)
+    for p in stems:
+        d, _ = _read_audio(p)
+        n = min(len(mix), len(d))
+        mix = mix[:n] + d[:n]
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    write_ogg(cache, mix.T, sr)  # normaliza si la suma pasa de 1.0
+    return cache
 
 
 @app.get("/api/jobs/{job_id}/stem/{name}")
 def job_stem(job_id: str, name: str):
     job = _job(job_id)
     f = Path(job["folder"]) / f"{Path(name).name}.ogg"
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="audio/ogg")
+
+
+DEMO_INSTRUMENTS = ("guitar", "bass", "drums", "vocals", "keys")
+
+
+@app.get("/api/jobs/{job_id}/tracks")
+def job_tracks(job_id: str):
+    """Qué puede usar la demo: instrumentos con stem + backing escritos por el pipeline con
+    la misma fuente y ganancia que original_mix.ogg. Sin ellos, modo de mezcla única."""
+    job = _job(job_id)
+    if job.get("status") != "done":
+        raise HTTPException(404, "Todavía no está listo")
+    folder, jdir = Path(job["folder"]), JOBS_DIR / Path(job_id).name
+    ok = [i for i in DEMO_INSTRUMENTS
+          if (folder / f"{i}.ogg").exists() and (jdir / f"backing_{i}.ogg").exists()]
+    return {"instruments": ok, "mix": (jdir / ORIGINAL_MIX).exists() or (folder / "song.ogg").exists()}
+
+
+@app.get("/api/jobs/{job_id}/backing/{inst}")
+def job_backing(job_id: str, inst: str):
+    """original_mix − stem(inst), precalculado en float32 por el pipeline. No se reconstruye
+    a partir de OGG decodificados: si no existe, 404 y la demo usa la mezcla única."""
+    _job(job_id)
+    if inst not in DEMO_INSTRUMENTS:
+        raise HTTPException(404)
+    f = JOBS_DIR / Path(job_id).name / f"backing_{inst}.ogg"
     if not f.exists():
         raise HTTPException(404)
     return FileResponse(f, media_type="audio/ogg")

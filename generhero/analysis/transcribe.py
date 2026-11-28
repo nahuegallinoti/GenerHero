@@ -23,6 +23,44 @@ RANGES = {  # (fmin, fmax) en Hz
 }
 
 
+MELODIA_TRICK = False
+# Mitigación heurística, SIN calibrar con canciones reales: se descartan notas cuyo inicio
+# cae donde el stem suena más de este nivel (dB) por debajo de sus partes fuertes
+# (percentil 95 de RMS). No comprueba ataque ni altura: sólo energía de banda ancha.
+STEM_GATE_DB = -28.0
+# pYIN: una nota sólo entra si la mediana de la probabilidad de voz (voiced_prob) de sus
+# frames llega a este valor. Punto de partida SIN calibrar (artefacto de investigación
+# art_15a71c5d, regla 2: < 0.5 = no jugable). Sólo aplica a pYIN; basic-pitch tiene su
+# propio umbral de onset/frame y los valores no son comparables.
+PYIN_MIN_VOICED_PROB = 0.5
+
+
+def gate_by_stem_energy(events: list[NoteEvent], y: np.ndarray, sr: int,
+                        floor_db: float = STEM_GATE_DB, hop: int = 512,
+                        attack: float = 0.15) -> list[NoteEvent]:
+    """Descarta notas cuyo inicio cae donde el stem está casi en silencio.
+
+    Objetivo: el sangrado débil que Demucs deja en cada stem. Limitación: es RMS de banda
+    ancha en los primeros `attack` segundos; NO distingue el ataque del instrumento de
+    sangrado fuerte, armónicos de distorsión o ruido, ni valida la altura transcrita."""
+    if not events or y.size == 0:
+        return events
+    import librosa
+    rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=hop)[0]
+    active = rms[rms > 1e-6]
+    if active.size == 0:
+        return []
+    floor = float(np.percentile(active, 95)) * 10 ** (floor_db / 20)
+    n = len(rms)
+    out = []
+    for e in events:
+        a = min(max(0, int(e.start * sr / hop)), n - 1)
+        b = min(max(a + 1, int(min(e.end, e.start + attack) * sr / hop) + 1), n)
+        if float(rms[a:b].max()) >= floor:
+            out.append(e)
+    return out
+
+
 def basic_pitch_available() -> bool:
     try:
         from basic_pitch import ICASSP_2022_MODEL_PATH  # noqa: F401
@@ -48,9 +86,14 @@ def transcribe_basic_pitch(y: np.ndarray, sr: int, instrument: str) -> list[Note
     os.close(fd)
     try:
         sf.write(path, y, sr)
+        # melodia_trick=False: el "melodia trick" de basic-pitch crea notas a partir de la
+        # energía de frames que quedó sin onset asociado. En stems de Demucs es una fuente
+        # probable de notas no tocadas (sangrado, reverb). Sin él, toda nota parte de un pico
+        # del mapa de onsets (salida del modelo + subidas de energía de frames, infer_onsets),
+        # lo que NO garantiza un ataque real del instrumento. Pendiente medir el efecto.
         _, _, events = predict(path, ICASSP_2022_MODEL_PATH, minimum_frequency=fmin,
                                maximum_frequency=fmax, multiple_pitch_bends=False,
-                               melodia_trick=True, **params)
+                               melodia_trick=MELODIA_TRICK, **params)
     finally:
         os.unlink(path)
     out = [NoteEvent(float(s), float(e), int(p), float(a)) for s, e, p, a, *_ in events]
@@ -81,7 +124,10 @@ def _drop_overtones(events: list[NoteEvent], win: float = 0.04) -> list[NoteEven
                            for k in keep)
             if not harmonic:
                 keep.append(e)
-        # si sólo quedó la raíz pero había una 5ª justa real (power chord), se conserva
+        # Redundante: una 5ª justa (+7) transcrita nunca se marca como armónico (7 no está en
+        # _OVERTONES y las notas conservadas debajo de ella están a < 7 semitonos), así que ya
+        # está en `keep` y esta rama no agrega nada. Sólo reusa eventos transcritos; no crea
+        # alturas nuevas.
         pcs = {(e.pitch - grp[0].pitch) % 12 for e in grp}
         if len(keep) == 1 and 7 in pcs:
             fifth = next((e for e in grp if (e.pitch - grp[0].pitch) == 7), None)
@@ -130,8 +176,11 @@ def _drop_harmonics(events: list[NoteEvent], win: float = 0.04) -> list[NoteEven
     return out
 
 
-def transcribe_pyin(y: np.ndarray, sr: int, instrument: str) -> list[NoteEvent]:
-    """Transcripción monofónica: pYIN + detección de onsets."""
+def transcribe_pyin(y: np.ndarray, sr: int, instrument: str,
+                    min_voiced_prob: float = PYIN_MIN_VOICED_PROB) -> list[NoteEvent]:
+    """Transcripción monofónica: pYIN + detección de onsets. Las notas cuya probabilidad de
+    voz mediana es menor que `min_voiced_prob` se descartan (altura poco fiable: sangrado,
+    reverb, ruido) en vez de presentarse como notas confirmadas."""
     import librosa
     sr_a, hop = 22050, 256
     if sr != sr_a:
@@ -142,6 +191,7 @@ def transcribe_pyin(y: np.ndarray, sr: int, instrument: str) -> list[NoteEvent]:
     rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=hop)[0]
     n = min(len(f0), len(rms))
     f0, voiced, rms = f0[:n], voiced[:n], rms[:n]
+    prob = np.nan_to_num(np.asarray(prob, dtype=float)[:n], nan=0.0)
     gate = np.percentile(rms[rms > 0], 30) if np.any(rms > 0) else 0
     onsets = set(librosa.onset.onset_detect(y=y, sr=sr_a, hop_length=hop, backtrack=True,
                                             units="frames", delta=0.06).tolist())
@@ -151,7 +201,8 @@ def transcribe_pyin(y: np.ndarray, sr: int, instrument: str) -> list[NoteEvent]:
 
     def close(end_frame):
         nonlocal cur_start, cur_pitches
-        if cur_start is not None and len(cur_pitches) >= 3:
+        if cur_start is not None and len(cur_pitches) >= 3 \
+                and float(np.median(prob[cur_start:end_frame])) >= min_voiced_prob:
             p = int(round(float(np.median(cur_pitches))))
             vel = float(np.clip(rms[cur_start:end_frame].mean() / (rms.max() + 1e-9) * 2.5, 0.1, 1))
             events.append(NoteEvent(cur_start * hop / sr_a, end_frame * hop / sr_a, p, vel))
@@ -183,7 +234,8 @@ def transcribe_pitched(y_mono: np.ndarray, sr: int, instrument: str,
                        use_basic_pitch: bool = True) -> tuple[list[NoteEvent], str]:
     if instrument != "vocals" and use_basic_pitch and basic_pitch_available():
         try:
-            return transcribe_basic_pitch(y_mono, sr, instrument), "basic-pitch"
+            evs = transcribe_basic_pitch(y_mono, sr, instrument)
+            return gate_by_stem_energy(evs, y_mono, sr), "basic-pitch"
         except Exception as e:  # pragma: no cover
             log.warning("basic-pitch falló (%s); usando pYIN", e)
-    return transcribe_pyin(y_mono, sr, instrument), "pyin"
+    return gate_by_stem_energy(transcribe_pyin(y_mono, sr, instrument), y_mono, sr), "pyin"

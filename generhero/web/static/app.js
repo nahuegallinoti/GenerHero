@@ -41,7 +41,7 @@ async function loadCaps() {
     ["Demucs", c.demucs], ["basic-pitch", c.basic_pitch], ["Whisper", c.whisper], ["GPU", c.cuda],
   ].map(([n, on]) => `<span class="${on ? "on" : ""}" title="${on ? "disponible" : "no instalado"}">${on ? "✓" : "✗"} ${n}</span>`).join("");
   $("#songs-dir").value = load("songs_dir") || c.default_songs_dir;
-  if (!c.demucs) $("#o-stems").checked = false;
+  if (!c.demucs) { $("#o-stems").checked = false; $("#o-export-stems").checked = false; }
   if (!c.whisper) $("#o-whisper").checked = false;
 }
 
@@ -246,23 +246,36 @@ async function poll() {
 // ------------------------------------------------------------------ resultado
 async function showJobResult(job) {
   const pv = await (await api(`/api/jobs/${job.id}/preview`)).json();
-  showResult({ report: job.report, preview: pv, audioUrl: `${API}/api/jobs/${job.id}/audio`, zip: `${API}/api/jobs/${job.id}/download`, local: true });
+  let sources = null;
+  try {
+    const base = `/api/jobs/${job.id}`;
+    const r = await api(`${base}/tracks`);
+    if (r.ok) {
+      const tracks = await r.json();
+      sources = { instruments: tracks.instruments, fetch: api,
+        stem: (i) => `${base}/stem/${i}`, backing: (i) => `${base}/backing/${i}` };
+    }
+  } catch (e) { /* trabajos anteriores o servidor sin pistas separadas */ }
+  showResult({ sources, report: job.report, preview: pv, audioUrl: `${API}/api/jobs/${job.id}/audio`, zip: `${API}/api/jobs/${job.id}/download`, local: true });
 }
 
-function showResult({ report: rep, preview, audioUrl, zip, local }) {
+function showResult({ report: rep, preview, audioUrl, zip, local, sources }) {
   $("#step-result").classList.remove("hidden");
   $("#result-actions").classList.toggle("hidden", !local);
   if (zip) $("#dl").href = zip;
   if (rep) {
     const m = rep.methods || {};
     const counts = rep.counts || {};
+    const estimated = new Set(rep.audio_estimated_parts || []);
+    const estimateNotice = (inst) => estimated.has(inst)
+      ? '<br><small class="err">Notas estimadas desde audio: pueden contener errores u omisiones.</small>' : '';
     const stats = [];
     stats.push(`<div class="stat"><b>Tempo</b><span>${escapeHtml(m.tempo || "")}</span></div>`);
     stats.push(`<div class="stat"><b>Separación</b><span>${escapeHtml(m.stems || "—")}</span></div>`);
     for (const [inst, byDiff] of Object.entries(counts)) {
-      stats.push(`<div class="stat"><b>${INST_ICO[inst]} ${INST_LABEL[inst]} · dif. ${rep.tiers?.[inst] ?? "?"}/6</b><span>${Object.entries(byDiff).map(([d, n]) => `${DIFF_LABEL[d][0]}:${n}`).join(" · ")}</span><br><small class="hint">${escapeHtml(m[inst] || "")}</small></div>`);
+      stats.push(`<div class="stat"><b>${INST_ICO[inst]} ${INST_LABEL[inst]} · dif. ${rep.tiers?.[inst] ?? "?"}/6</b><span>${Object.entries(byDiff).map(([d, n]) => `${DIFF_LABEL[d][0]}:${n}`).join(" · ")}</span><br><small class="hint">${escapeHtml(m[inst] || "")}</small>${estimateNotice(inst)}</div>`);
     }
-    if (rep.vocal_notes) stats.push(`<div class="stat"><b>🎤 Voz · dif. ${rep.tiers?.vocals ?? "?"}/6</b><span>${rep.vocal_notes} notas</span><br><small class="hint">${escapeHtml(m.lyrics || "sin letra automática")}</small></div>`);
+    if (rep.vocal_notes) stats.push(`<div class="stat"><b>🎤 Voz · dif. ${rep.tiers?.vocals ?? "?"}/6</b><span>${rep.vocal_notes} notas</span><br><small class="hint">${escapeHtml(m.lyrics || "sin letra automática")}</small>${estimateNotice("vocals")}</div>`);
     const s = rep.issues_summary || {};
     stats.push(`<div class="stat"><b>Validación</b><span>${s.error || 0} errores · ${s.warning || 0} avisos</span></div>`);
     if (rep.warnings?.length) stats.push(`<div class="warnbox">⚠ ${rep.warnings.map(escapeHtml).join("<br>⚠ ")}</div>`);
@@ -275,7 +288,7 @@ function showResult({ report: rep, preview, audioUrl, zip, local }) {
     $("#summary").innerHTML = "";
     $(".issues-box").classList.add("hidden");
   }
-  Demo.load(preview, audioUrl);
+  Demo.load(preview, audioUrl, sources);
   $("#step-result").scrollIntoView({ behavior: "smooth" });
 }
 function fmtTime(s) { const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, "0")}`; }

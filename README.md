@@ -57,9 +57,10 @@ Se abre `http://127.0.0.1:8765`. Los charts generados quedan en `output\`.
 
 1. **Canción**: arrastrás el audio (mp3/ogg/wav/flac/opus). Título y artista se completan
    desde el nombre del archivo `Artista - Título.mp3`.
-2. **MIDI de referencia (opcional)**: con un MIDI las notas salen exactas. La app trae
+2. **MIDI de referencia (opcional)**: un MIDI adecuado puede mejorar la transcripción, pero su
+   contenido y alineación también requieren revisión. La app trae
    búsquedas ya armadas (BitMidi, FreeMIDI, MIDIWorld, MuseScore, Songsterr, Ultimate Guitar).
-   El MIDI no necesita estar sincronizado: se alinea solo con el audio. Las pistas se asignan
+   La app intenta alinear el MIDI con el audio. Las pistas se asignan
    automáticamente a cada instrumento (podés corregirlo).
 3. **Instrumentos y dificultades**: Guitarra, Bajo, Rhythm, Teclado, Batería (Pro), Voz ×
    Expert/Hard/Medium/Easy.
@@ -72,17 +73,17 @@ Por dentro:
 
 | Paso | Con IA (instalado) | Sin IA (fallback) |
 |---|---|---|
-| Separar instrumentos | Demucs `htdemucs_6s` (GPU) | HPSS + filtros |
+| Separar instrumentos | Demucs `htdemucs_6s` (GPU o CPU) | HPSS + filtros para tempo, sin identificar partes |
 | Tempo map | beat tracking + ajuste por tramos + refinado de fase | igual |
 | Guitarra/bajo/teclado | basic-pitch (polifónico) | pYIN |
-| Batería | clasificación por perfil de bandas + continuidad de hi-hat | igual |
+| Batería | clasificación aproximada por perfil de bandas | sin transcripción desde HPSS |
 | Letra | letra original de [LRCLIB](https://lrclib.net) (o pegada) sincronizada palabra por palabra con Whisper | tiempos por línea del .lrc + voz detectada |
 | Voz | una nota por sílaba con la altura cantada (pYIN), melismas con `+`, una frase por línea | igual |
 
 El tempo elige el nivel métrico correcto (p.ej. 75 BPM en semicorcheas y no 100 BPM en
 tresillos, que tienen el mismo pulso) mirando en qué pulso caen bombo y caja.
 
-El charting sigue las prácticas de la comunidad: Expert es transcripción literal (los rasgueos
+El charting sigue las prácticas de la comunidad: Expert representa la transcripción estimada (los rasgueos
 se juntan en un solo ataque y el acorde mantiene la forma mientras no cambia la armonía);
 Hard/Medium/Easy son **reducciones** de Expert (perfiles en `generhero/profiles/default.json`):
 Hard con semicorcheas sólo en ráfagas cortas, Medium en corcheas/negras con acordes en los
@@ -129,6 +130,35 @@ local: hay que aceptarlo.
 ellos (usalo con `--profile mi_perfil.json`). `evaluate` compara un chart generado contra uno
 humano (F1 de onsets, precisión de carril, acuerdo de contorno).
 
+## MP3, separación y audio de la demo
+
+Para generar partes desde un MP3 sin MIDI, instalá los extras de IA indicados arriba y dejá
+activada en la web la opción **Separar instrumentos con IA (Demucs)**. Demucs `htdemucs_6s`
+puede usar CPU o GPU; necesita sus dependencias, pesos disponibles y recursos suficientes. La
+primera ejecución puede requerir descargar pesos. Basic Pitch es opcional: sin él se usa pYIN
+para las partes con altura, con sus propias limitaciones. La transcripción de batería usa bandas
+de frecuencia. La separación, las notas, el tempo y las letras son estimaciones, no resultados
+verificados; el informe identifica las partes generadas desde audio. Los filtros y el mínimo de
+ocho eventos son heurísticos sin calibrar: no garantizan precisión y pueden descartar partes reales.
+
+Si Demucs no está disponible, falla o se desactiva, HPSS sirve para analizar el tempo pero no
+identifica instrumentos: se omiten las partes sin MIDI y el informe explica el motivo. Una pista
+MIDI asignada todavía puede utilizarse. Rhythm sin MIDI se omite si también se pidió guitarra,
+porque ambas usarían el mismo stem. Demucs puede filtrar otros instrumentos o perder sonidos;
+el piano, en particular, puede estar mal separado. Los carriles no son una tablatura exacta.
+
+En la web, **Exportar stems** está activado por defecto. Con Demucs operativo escribe stems y
+el acompañamiento de la demo; si no se obtienen, se conserva la mezcla completa y se muestra
+un aviso. En CLI la exportación está desactivada por defecto: agregá `--export-stems` al comando
+`generate` para activarla. `--no-stems` desactiva Demucs y, por lo tanto, impide esa exportación.
+
+Con stems exportados, la demo reproduce el acompañamiento y el stem elegido sincronizados.
+En modo Jugar, un fallo silencia el **stem completo** hasta el siguiente acierto; no dispara
+sonidos individuales. En Autoplay permanece audible. Sin los archivos necesarios se reproduce
+la mezcla completa sin respuesta sonora a los fallos. La voz se muestra en Autoplay y no se
+evalúa al cantar. La separación puede dejar filtraciones y artefactos; la sincronía percibida
+depende además del dispositivo y de la calibración. Probá pausa, búsqueda y ajuste de latencia.
+
 ## Tests
 
 ```powershell
@@ -137,9 +167,7 @@ humano (F1 de onsets, precisión de carril, acuerdo de contorno).
 
 ## Límites honestos
 
-- Desde audio mezclado la transcripción no es perfecta (el estado del arte en 2026 ronda F1
-  ≈0.84 en batería y ≈0.65–0.70 en guitarra/bajo). Con un **MIDI de referencia** la calidad
-  sube muchísimo.
-- Rhythm sin MIDI sale del mismo stem que la guitarra.
+- Desde audio mezclado no se pueden recuperar siempre notas, instrumentos o técnicas de forma
+  inequívoca. Revisá y corregí los charts antes de considerarlos fieles.
 - Armonías vocales: sólo se duplica la voz principal en HARM1.
 - Para dejar un chart perfecto, abrilo en [Moonscraper](https://github.com/FireFox2000000/Moonscraper-Chart-Editor).

@@ -72,7 +72,13 @@ def _resolve_tick(hits: list[tuple[str, float]], max_hands: int) -> list[DrumNot
 
 
 def chart_drums(events: list[NoteEvent], tm: TempoMap, metric: Metric, prof: dict,
-                double_kick: bool = True, dynamics: bool = False) -> list[DrumNote]:
+                double_kick: bool = True, dynamics: bool = False,
+                infer_masked_hats: bool | None = None) -> list[DrumNote]:
+    """`infer_masked_hats`: agregar hi-hats que el detector no vio bajo una caja/bombo
+    (inferencia por patrón, sin evidencia acústica en ese tick). None = valor del perfil
+    (`infer_masked_hats`, por defecto true). El pipeline lo apaga con MIDI de referencia."""
+    if infer_masked_hats is None:
+        infer_masked_hats = bool(prof.get("infer_masked_hats", True))
     events = [e for e in events if e.label in LABEL_MAP]
     if not events:
         return []
@@ -87,7 +93,7 @@ def chart_drums(events: list[NoteEvent], tm: TempoMap, metric: Metric, prof: dic
         for n in _resolve_tick(by_tick[t], prof["max_hands"]):
             n.tick = t
             notes.append(n)
-    notes = _hat_continuity(notes, metric, prof["max_hands"])
+    notes = _hat_continuity(notes, metric, prof["max_hands"], infer_masked_hats)
     _velocities(notes, dynamics)
     if double_kick and prof.get("double_kick_interval_sec"):
         _mark_double_kicks(notes, tm, prof["double_kick_interval_sec"])
@@ -95,11 +101,14 @@ def chart_drums(events: list[NoteEvent], tm: TempoMap, metric: Metric, prof: dic
     return notes
 
 
-def _hat_continuity(notes: list[DrumNote], metric: Metric, max_hands: int) -> list[DrumNote]:
+def _hat_continuity(notes: list[DrumNote], metric: Metric, max_hands: int,
+                    infer_masked: bool = True) -> list[DrumNote]:
     """Continuidad del patrón de hi-hat (como hacen los charters):
     - si hay hi-hat a ambos lados (misma subdivisión) y en el medio hay caja/bombo sin
-      platillo, el hi-hat quedó enmascarado: se agrega;
-    - un 'crash' en medio de una corrida de hi-hat y fuera del inicio de compás es un hi-hat."""
+      platillo, el hi-hat quedó enmascarado: se agrega (sólo con `infer_masked`; es una
+      inferencia por patrón, no un golpe detectado);
+    - un 'crash' en medio de una corrida de hi-hat y fuera del inicio de compás es un hi-hat
+      (reclasifica un golpe detectado, no agrega notas)."""
     by: dict[int, list[DrumNote]] = defaultdict(list)
     for n in notes:
         by[n.tick].append(n)
@@ -113,7 +122,8 @@ def _hat_continuity(notes: list[DrumNote], metric: Metric, max_hands: int) -> li
                 yellow_taken = any(n.pad == YELLOW for n in g if n is not crash)
                 if crash is not None and t != metric.measure_start(t) and not yellow_taken:
                     crash.pad, crash.cymbal, crash.label = YELLOW, True, "hihat"
-                elif not any(n.cymbal for n in g) and any(n.pad in (KICK, RED) for n in g):
+                elif infer_masked and not any(n.cymbal for n in g) \
+                        and any(n.pad in (KICK, RED) for n in g):
                     hands = sum(1 for n in g if n.pad != KICK)
                     if hands < max_hands and not any(n.pad == YELLOW for n in g):
                         vel = int(sum(n.velocity for n in by[t - s]) / len(by[t - s]))

@@ -1,6 +1,15 @@
 "use strict";
 /* Demo jugable: autopista estilo Guitar Hero / Rock Band sincronizada con el audio.
-   Modo Autoplay (ver cómo quedó) y modo Jugar (con el teclado). */
+   Modo Autoplay (ver cómo quedó) y modo Jugar (con el teclado).
+
+   Audio, dos modos:
+   - "stems": si el generador exportó el stem del instrumento elegido y su backing
+     (mezcla − stem, misma fuente y ganancia; ver /api/jobs/{id}/tracks), se reproducen los dos
+     con Web Audio, arrancados en el mismo instante de contexto. Backing + stem ≈ la canción
+     original. En modo Jugar, al fallar una nota se silencia SÓLO tu instrumento (el sonido
+     real de la grabación, no un sintetizador) y vuelve al acertar.
+   - "mezcla": un <audio> con la mezcla completa (sin stems, charts abiertos del disco, voz).
+     No reacciona a aciertos/fallos. */
 const Demo = (() => {
   const LANE_COLORS = ["#2ecc40", "#ff4136", "#ffdc00", "#2f8cff", "#ff851b"];
   const DRUM_COLORS = { 1: "#ff4136", 2: "#ffdc00", 3: "#2f8cff", 4: "#2ecc40" };
@@ -19,6 +28,18 @@ const Demo = (() => {
   let duration = 0;
   const $ = (s) => document.querySelector(s);
 
+  // stem exportado que corresponde a cada parte del chart (rhythm no tiene stem propio)
+  const STEM_OF = { guitar: "guitar", rhythm: "guitar", bass: "bass", keys: "keys", drums: "drums" };
+  // fuentes de la demo: null o { instruments: [...], fetch(path) -> Promise<Response>,
+  // stem(i) -> path, backing(i) -> path }
+  let sources = null;
+  const wa = {
+    ctx: null, key: undefined, token: 0, loading: false, error: "",
+    player: null, backing: null, duration: 0,   // AudioBuffers decodificados
+    nodes: [], gain: null,                       // nodos de la reproducción en curso
+    playing: false, t0: 0, pos0: 0, last: 0,     // reloj: ver waPos()
+  };
+
   function init() {
     canvas = $("#highway"); ctx = canvas.getContext("2d"); audio = $("#d-audio");
     $("#d-inst").addEventListener("change", () => { inst = $("#d-inst").value; fillDiffs(); select(); });
@@ -26,7 +47,7 @@ const Demo = (() => {
     $("#d-play").addEventListener("click", toggle);
     document.querySelectorAll("#d-mode button").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll("#d-mode button").forEach((x) => x.classList.toggle("on", x === b));
-      mode = b.dataset.mode; resetScore(); updateKeysHelp();
+      mode = b.dataset.mode; resetScore(); updateKeysHelp(); setPlayerAudible(true);
     }));
     $("#d-seek").addEventListener("input", () => seek($("#d-seek").value / 1000 * duration));
     audio.addEventListener("loadedmetadata", () => { duration = Math.max(duration, audio.duration || 0); });
@@ -47,7 +68,10 @@ const Demo = (() => {
     canvas.style.height = Math.round(w * 0.6) + "px";
   }
 
-  function load(preview, audioUrl) {
+  function load(preview, audioUrl, src) {
+    pause();
+    waReset();
+    sources = src && Array.isArray(src.instruments) && src.instruments.length ? src : null;
     pv = preview;
     const insts = Object.keys(pv.tracks || {});
     if (pv.vocals && pv.vocals.length) insts.push("vocals");
@@ -75,9 +99,10 @@ const Demo = (() => {
     sp = (pv.star_power || {})[inst] || [];
     if (inst === "vocals") notes = (pv.vocals || []).map((n) => ({ t: n[0], end: n[1], pitch: n[2], lyric: n[3] }));
     else if (inst === "drums") notes = (pv.tracks.drums[diff] || []).map((n) => ({ t: n[0], pad: n[1], cym: !!n[2], dk: !!n[3] }));
-    else notes = (pv.tracks[inst][diff] || []).map((n) => ({ t: n[0], lanes: n[1], sus: n[2], flag: n[3] }));
+    else notes = ((pv.tracks || {})[inst]?.[diff] || []).map((n) => ({ t: n[0], lanes: n[1], sus: n[2], flag: n[3] }));
     for (const n of notes) n.sp = sp.some(([a, b]) => n.t >= a - 1e-3 && n.t < b);
     resetScore(); updateKeysHelp();
+    prepareAudio();
   }
 
   function resetScore() {
@@ -97,28 +122,169 @@ const Demo = (() => {
     $("#d-keys").innerHTML = h;
   }
 
+  // ------------------------------------------------------------------ motor de audio (stems)
+  function stemsActive() { return !!(wa.key && wa.player && wa.backing); }
+  function wantedStem() {
+    const s = STEM_OF[inst];
+    return sources && s && sources.instruments.includes(s) ? s : null;
+  }
+  function ensureCtx() {
+    if (!wa.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error("Web Audio no disponible");
+      wa.ctx = new AC({ latencyHint: "interactive" });
+    }
+    return wa.ctx;
+  }
+  function waReset() {
+    waStop();
+    wa.token++; wa.key = undefined; wa.loading = false; wa.error = "";
+    wa.player = wa.backing = null; wa.duration = 0; wa.pos0 = wa.last = 0;
+    updateAudioMode();
+  }
+  async function decode(path) {
+    const r = await sources.fetch(path);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.arrayBuffer();
+    // forma con callbacks: Safari viejo no devuelve promesa
+    return await new Promise((ok, ko) => wa.ctx.decodeAudioData(data, ok, ko));
+  }
+  /* Elige el modo de audio para el instrumento actual. Mantiene la posición (si estaba
+     sonando queda en pausa en el mismo punto). */
+  async function prepareAudio() {
+    const key = wantedStem();
+    if (key === wa.key) return;
+    const at = audioPos();
+    pause();
+    waStop();
+    const token = ++wa.token;
+    wa.key = key; wa.player = wa.backing = null; wa.error = ""; wa.loading = false;
+    if (!key) { updateAudioMode(); seekTo(at, false); return; }
+    wa.loading = true; updateAudioMode();
+    try {
+      ensureCtx();
+      const [p, b] = await Promise.all([decode(sources.stem(key)), decode(sources.backing(key))]);
+      if (token !== wa.token) return;
+      wa.player = p; wa.backing = b;
+      wa.duration = Math.min(p.duration, b.duration);
+      duration = Math.max(duration, wa.duration);
+    } catch (e) {
+      if (token !== wa.token) return;
+      wa.key = null; wa.error = `No se pudieron cargar las pistas separadas (${e.message}); se usa la mezcla.`;
+    }
+    wa.loading = false;
+    updateAudioMode();
+    seekTo(at, false);
+  }
+  /* Instante de contexto que el dispositivo está reproduciendo AHORA (lo que se oye).
+     getOutputTimestamp: contextTime = muestra que sale por el dispositivo, performanceTime =
+     cuándo (MDN). Respaldo: currentTime menos las latencias que el navegador informe. */
+  function heardCtxTime() {
+    const c = wa.ctx;
+    if (c.getOutputTimestamp) {
+      const ts = c.getOutputTimestamp();
+      if (ts && ts.contextTime > 0 && ts.performanceTime > 0) {
+        // nunca por delante de lo ya renderizado
+        return Math.min(c.currentTime, ts.contextTime + (performance.now() - ts.performanceTime) / 1000);
+      }
+    }
+    return c.currentTime - (c.baseLatency || 0) - (c.outputLatency || 0);
+  }
+  /* Posición (s) del audio que se está oyendo. Antes de que el inicio llegue al parlante
+     queda en pos0; nunca retrocede mientras suena. */
+  function waPos() {
+    if (!wa.playing || !wa.ctx || wa.ctx.state !== "running") return wa.playing ? wa.last : wa.pos0;
+    const p = wa.pos0 + (heardCtxTime() - wa.t0);
+    wa.last = Math.min(wa.duration, Math.max(wa.last, p));
+    return wa.last;
+  }
+  function waStart() {
+    const c = ensureCtx();
+    if (c.state !== "running") c.resume().catch(() => {});
+    const off = Math.min(Math.max(0, wa.pos0), wa.duration);
+    const when = c.currentTime + 0.06; // mismo instante para las dos fuentes
+    wa.gain = c.createGain();
+    wa.gain.gain.value = playerTarget();
+    wa.gain.connect(c.destination);
+    const mk = (buf, dest) => {
+      const s = c.createBufferSource();
+      s.buffer = buf; s.connect(dest); s.start(when, off);
+      return s;
+    };
+    const back = mk(wa.backing, c.destination);
+    wa.nodes = [mk(wa.player, wa.gain), back];
+    back.onended = () => { if (wa.playing && wa.nodes[1] === back) { pause(); } };
+    wa.t0 = when; wa.pos0 = wa.last = off; wa.playing = true;
+  }
+  function waStop() {
+    if (wa.playing) { wa.pos0 = waPos(); wa.last = wa.pos0; }  // reanudar desde lo oído
+    wa.playing = false;
+    for (const s of wa.nodes) { try { s.onended = null; s.stop(); } catch (e) {} try { s.disconnect(); } catch (e) {} }
+    wa.nodes = [];
+    if (wa.gain) { try { wa.gain.disconnect(); } catch (e) {} wa.gain = null; }
+  }
+  // tu instrumento suena siempre en Autoplay; en Jugar se apaga al fallar y vuelve al acertar
+  let playerOn = true;
+  function playerTarget() { return mode === "play" && !playerOn ? 0 : 1; }
+  function setPlayerAudible(on) {
+    playerOn = on;
+    if (!wa.gain || !wa.ctx) return;
+    const g = wa.gain.gain, t = wa.ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.setTargetAtTime(playerTarget(), t, on ? 0.004 : 0.015); // fundidos cortos: sin clicks
+  }
+  function updateAudioMode() {
+    const el = $("#d-audio-mode");
+    if (!el) return;
+    let s;
+    if (wa.loading) s = "Audio: cargando pistas separadas…";
+    else if (stemsActive()) s = `Audio: canción original con ${NAMES[inst] || inst} separado (en Jugar se silencia si fallás)`;
+    else if (wa.error) s = wa.error;
+    else if (inst === "vocals") s = "Audio: mezcla original";
+    else if (sources) s = "Audio: mezcla original (no hay stem para esta parte)";
+    else s = "Audio: mezcla original (sin stems: tu instrumento no se silencia al fallar)";
+    el.textContent = s;
+  }
+
   // ------------------------------------------------------------------ reloj
+  function audioPos() {
+    if (stemsActive()) return waPos();
+    if (audio.getAttribute("src") && !isNaN(audio.duration) && audio.readyState >= 2) return audio.currentTime;
+    return playing ? (performance.now() - clockStart) / 1000 + clockOffset : clockOffset;
+  }
   function time() {
     const lat = (parseFloat($("#d-latency").value) || 0) / 1000;
-    if (audio.getAttribute("src") && !isNaN(audio.duration) && audio.readyState >= 2) return audio.currentTime - lat;
-    return playing ? (performance.now() - clockStart) / 1000 + clockOffset : clockOffset;
+    return audioPos() - lat;
   }
   function toggle() { playing ? pause() : play(); }
   function play() {
+    if (wa.loading) return; // se puede dar Play cuando terminan de cargar las pistas
     playing = true; $("#d-play").textContent = "❚❚ Pausa";
+    if (stemsActive()) { waStart(); return; }
     clockStart = performance.now();
     if (audio.getAttribute("src")) audio.play().catch(() => {});
   }
   function pause() {
-    if (playing) clockOffset = time();
+    if (playing && !stemsActive()) clockOffset = audioPos();
+    if (stemsActive()) waStop();
     playing = false; $("#d-play").textContent = "▶ Play";
     audio.pause();
   }
-  function seek(t) {
-    clockOffset = t; clockStart = performance.now();
-    try { audio.currentTime = t; } catch (e) {}
-    resetScore();
+  function seekTo(t, reset) {
+    t = Math.max(0, t || 0);
+    if (stemsActive()) {
+      const was = wa.playing;
+      waStop();
+      wa.pos0 = wa.last = Math.min(t, wa.duration);
+      if (was) waStart();
+    } else {
+      clockOffset = t; clockStart = performance.now();
+      try { audio.currentTime = t; } catch (e) {}
+    }
+    if (reset) resetScore();
   }
+  function seek(t) { seekTo(t, true); setPlayerAudible(true); }
 
   // ------------------------------------------------------------------ input
   function onKey(e) {
@@ -128,6 +294,7 @@ const Demo = (() => {
       if (e.code === "Space") { e.preventDefault(); toggle(); }
       return;
     }
+    if (!playing) return;
     if (e.repeat) return;
     const now = time();
     if (inst === "drums") {
@@ -153,7 +320,7 @@ const Demo = (() => {
   function nearest(pred, now) {
     let best = null, bd = WINDOW;
     for (const n of notes) {
-      if (n.hit || n.missed) continue;
+      if (n.hit || n.missed || n.done) continue;
       const d = Math.abs(n.t - now);
       if (d <= bd && pred(n)) { best = n; bd = d; }
       if (n.t > now + WINDOW) break;
@@ -161,8 +328,8 @@ const Demo = (() => {
     return best;
   }
   function multiplier() { return Math.min(4, 1 + Math.floor(streak / 10)); }
-  function registerHit(n) { n.hit = true; hits++; streak++; score += 50 * multiplier() * (n.sp ? 2 : 1); }
-  function breakStreak() { streak = 0; }
+  function registerHit(n) { n.hit = true; hits++; streak++; score += 50 * multiplier() * (n.sp ? 2 : 1); setPlayerAudible(true); }
+  function breakStreak() { streak = 0; setPlayerAudible(false); }
 
   // ------------------------------------------------------------------ dibujo
   function frame() {
@@ -173,7 +340,7 @@ const Demo = (() => {
       if (mode === "auto") {
         for (const n of notes) if (!n.hit && n.t <= now && n.t > now - 0.15) { n.hit = true; flash(n); }
       } else {
-        for (const n of notes) if (!n.hit && !n.missed && n.t < now - WINDOW && !n.dk) { n.missed = true; misses++; streak = 0; }
+        for (const n of notes) if (playing && !n.done && !n.hit && !n.missed && n.t < now - WINDOW && !n.dk) { n.missed = true; misses++; breakStreak(); }
       }
       if (duration) $("#d-seek").value = Math.round((now / duration) * 1000);
     }

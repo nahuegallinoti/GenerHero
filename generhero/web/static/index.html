@@ -45,7 +45,7 @@
   <!-- 2. MIDI opcional -->
   <section class="card" id="step-midi">
     <h2><span class="num">2</span> MIDI de referencia <span class="tag">opcional</span></h2>
-    <p class="hint">Con un MIDI de la canción el chart sale <b>mucho más fiel</b> (notas exactas). Sin MIDI, se transcribe del audio con IA.
+    <p class="hint">Un MIDI de referencia puede mejorar el chart, pero hay que revisar sus notas y alineación. Sin MIDI, las notas se estiman desde el audio.
       Buscá uno acá, bajalo y arrastralo abajo:</p>
     <div class="midi-search">
       <input id="midi-q" placeholder="artista + título">
@@ -82,8 +82,8 @@
       <summary>Opciones avanzadas</summary>
       <div class="grid opts">
         <label class="opt"><span class="chk"><input type="checkbox" id="o-stems" checked> Separar instrumentos con IA (Demucs)</span>
-          <small>Divide la canción en guitarra, bajo, batería, voz y piano antes de transcribir. Es lo que más mejora el resultado; sin esto se usa un filtro clásico mucho menos preciso.</small></label>
-        <label class="opt"><span class="chk"><input type="checkbox" id="o-export-stems"> Exportar stems (guitar.ogg, bass.ogg…)</span>
+          <small>Intenta separar guitarra, bajo, batería, voz y piano. Sin Demucs se omiten las partes sin MIDI porque el filtro clásico no identifica instrumentos.</small></label>
+        <label class="opt"><span class="chk"><input type="checkbox" id="o-export-stems" checked> Exportar stems (guitar.ogg, bass.ogg…)</span>
           <small>Guarda cada instrumento en su propio audio. Clone Hero y YARG bajan el volumen de tu instrumento cuando fallás, como en Rock Band.</small></label>
         <label class="opt"><span class="chk"><input type="checkbox" id="o-double-kick" checked> Doble bombo en Expert+ (2x kick)</span>
           <small>Los bombos muy rápidos se marcan como "Expert+" (nota 95): sólo aparecen si activás doble pedal en el juego; en Expert normal se simplifican.</small></label>
@@ -152,6 +152,7 @@
         </div>
       </div>
       <input type="range" id="d-seek" min="0" max="1000" value="0" class="seek">
+      <div class="hint" id="d-audio-mode" aria-live="polite"></div>
       <div class="keys" id="d-keys"></div>
       <audio id="d-audio" preload="auto"></audio>
     </div>

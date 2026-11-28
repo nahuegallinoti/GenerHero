@@ -29,12 +29,23 @@ def pad_start(y: np.ndarray, sr: int, seconds: float) -> np.ndarray:
     return np.concatenate([pad, y], axis=-1)
 
 
-def write_ogg(path: str | Path, y: np.ndarray, sr: int) -> Path:
+def peak(y: np.ndarray) -> float:
+    return float(np.max(np.abs(y))) if y.size else 0.0
+
+
+def write_ogg(path: str | Path, y: np.ndarray, sr: int, gain: float | None = None) -> Path:
+    """Escribe OGG Vorbis. Sin `gain`, normaliza si el pico pasa de 1.0. Con `gain` (stems)
+    se aplica esa ganancia fija (con recorte a ±1): todos los stems deben llevar la MISMA
+    ganancia para conservar su balance relativo al sumarlos (la suma aproxima la mezcla
+    original, no la reproduce exactamente)."""
     import soundfile as sf
     data = y.T if y.ndim == 2 else y
-    peak = float(np.max(np.abs(data))) if data.size else 0
-    if peak > 1.0:
-        data = data / peak
+    if gain is not None:
+        data = np.clip(data * gain, -1.0, 1.0)
+    else:
+        pk = peak(data)
+        if pk > 1.0:
+            data = data / pk
     data = np.ascontiguousarray(data, dtype=np.float32)
     channels = 1 if data.ndim == 1 else data.shape[1]
     # libsndfile desborda la pila en Windows si se escribe un OGG grande de una vez:

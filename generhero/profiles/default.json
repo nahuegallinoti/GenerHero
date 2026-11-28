@@ -1,5 +1,5 @@
 {
-  "_doc": "Perfiles de reducción por dificultad (convenciones RBN/C3). Unidades *_beats en negras (1.0 = negra, 0.5 = corchea, 0.25 = semicorchea); *_sec = pisos absolutos para tempos rápidos. run_gap_beats/max_run: como máximo max_run notas seguidas separadas por menos de run_gap_beats. grid_strict: las síncopas más finas que grid_beats se mueven a la grilla. chord_min_gap_beats: tiempo mínimo entre cambios de acorde (los acordes nuevos van en tiempos fuertes). chord_max_span: ancho máximo de un acorde de 2 notas. max_jump: salto de carril máximo entre notas a menos de una negra.",
+  "_doc": "Perfiles de reducción por dificultad (convenciones RBN/C3). Unidades *_beats en negras (1.0 = negra, 0.5 = corchea, 0.25 = semicorchea); *_sec = pisos absolutos para tempos rápidos. run_gap_beats/max_run: como máximo max_run notas seguidas separadas por menos de run_gap_beats. grid_strict: las síncopas más finas que grid_beats se mueven a la grilla. chord_min_gap_beats: tiempo mínimo entre cambios de acorde (los acordes nuevos van en tiempos fuertes). chord_max_span: ancho máximo de un acorde de 2 notas. max_jump: salto de carril máximo entre notas a menos de una negra. drums.expert.infer_masked_hats: agregar hi-hats que el detector de audio no vio bajo una caja/bombo cuando hay hi-hat a ambos lados (inferencia por patrón, no golpe detectado; nunca se aplica con MIDI de referencia; false = sólo golpes detectados).",
   "five_lane": {
     "expert": {
       "lanes": 5,
@@ -77,7 +77,8 @@
       "cymbal_min_gap_beats": 0.0,
       "min_gap_sec": 0.0,
       "double_kick_interval_sec": 0.18,
-      "grid_beats": 0.0
+      "grid_beats": 0.0,
+      "infer_masked_hats": true
     },
     "hard": {
       "max_hands": 2,
