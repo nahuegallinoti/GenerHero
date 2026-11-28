@@ -26,7 +26,7 @@ def _csv(s: str) -> list[str]:
 def cmd_generate(a) -> int:
     from .config import Options
     from .model import SongMeta
-    from .pipeline import generate
+    from .pipeline import NoPlayableChartError, generate
     audio = Path(a.audio) if a.audio else None
     inferred = parse_audio_name(audio.stem) if audio else AudioName("Song")
     meta = SongMeta(name=a.title or inferred.title, artist=a.artist or inferred.artist or "Unknown",
@@ -43,7 +43,11 @@ def cmd_generate(a) -> int:
     def progress(p, m):
         print(f"[{p:5.1f}%] {m}", flush=True)
 
-    res = generate(audio, a.out, meta, opts, midi_path=a.midi, progress=progress)
+    try:
+        res = generate(audio, a.out, meta, opts, midi_path=a.midi, progress=progress)
+    except NoPlayableChartError as e:
+        print(e, file=sys.stderr)
+        return 1
     s = res.report["issues_summary"]
     print(f"\nListo: {res.folder}\nZip:   {res.zip_path}")
     print(f"Validación: {s['error']} errores, {s['warning']} avisos")

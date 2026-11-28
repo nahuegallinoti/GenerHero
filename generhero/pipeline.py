@@ -45,6 +45,10 @@ class Result:
     preview: dict = field(default_factory=dict)
 
 
+class NoPlayableChartError(ValueError):
+    """La selección no produjo ninguna pista jugable."""
+
+
 def safe_name(s: str) -> str:
     s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", s).strip().rstrip(".")
     return s or "song"
@@ -66,17 +70,14 @@ def estimated_audio_parts(chart: Chart, midi_events: dict) -> list[str]:
 MIN_PART_EVENTS = 8
 
 
-def duplicate_source_reason(inst: str, audio_insts: list[str], stems_method: str | None
+def duplicate_source_reason(inst: str, audio_insts: list[str], classic_stems: bool
                             ) -> str | None:
     """Motivo para NO transcribir `inst` desde audio: saldría de la misma señal que otra
     parte pedida, así que sería una copia de ese chart y no una parte identificada."""
-    if "hpss" in (stems_method or ""):
-        return (f"{inst} se omite: HPSS no identifica instrumentos de forma fiable. "
-                "Instalá y activá Demucs o aportá una pista MIDI de referencia.")
     if inst == "rhythm" and "guitar" in audio_insts:
         return ("Rhythm se omite: sin MIDI sale del mismo stem que Guitarra y sería una copia "
                 "de ese chart. Para generarlo cargá un MIDI con la pista de rhythm.")
-    if inst == "keys" and "guitar" in audio_insts and "hpss" in (stems_method or ""):
+    if inst == "keys" and classic_stems and ("guitar" in audio_insts or "rhythm" in audio_insts):
         return ("Teclado se omite: sin Demucs, teclado y guitarra salen de la misma banda de "
                 "frecuencias y el chart sería una copia del de guitarra.")
     return None
@@ -190,13 +191,19 @@ def generate(audio_path: str | Path | None, out_dir: str | Path, meta: SongMeta,
     # ---------------------------------------------------------------- stems
     need_audio_insts = [i for i in instruments if i not in midi_events]
     stems: dict[str, np.ndarray] = {}
+    classic_stems = False
     if y is not None and (need_audio_insts or opts.export_stems or midi_tm is None):
         from .analysis.stems import separate
-        progress(8, "Separando instrumentos (stems)… puede tardar unos minutos")
+        progress(8, "Separando instrumentos (Demucs)" if opts.use_stems
+                 else "Analizando la mezcla (HPSS)")
         stems, method = separate(y, sr, use_demucs=opts.use_stems, device=opts.device)
         report["methods"]["stems"] = method
-        if "hpss" in method:
-            report["warnings"].append("Separación clásica (sin Demucs): la calidad de transcripción será menor.")
+        classic_stems = "hpss" in method
+        if classic_stems:
+            report["warnings"].append(
+                "Análisis clásico (HPSS y filtros): las pistas estimadas desde la mezcla "
+                "pueden incluir notas de otros instrumentos."
+            )
 
     # ---------------------------------------------------------------- tempo
     progress(35, "Detectando tempo y compases")
@@ -248,7 +255,7 @@ def generate(audio_path: str | Path | None, out_dir: str | Path, meta: SongMeta,
             report["warnings"].append(f"{inst} se omite: el stem está casi en silencio; "
                                       "esto no demuestra que la parte esté ausente.")
             continue
-        why = duplicate_source_reason(inst, need_audio_insts, report["methods"].get("stems"))
+        why = duplicate_source_reason(inst, need_audio_insts, classic_stems)
         if why:
             report["warnings"].append(why)
             continue
@@ -262,7 +269,7 @@ def generate(audio_path: str | Path | None, out_dir: str | Path, meta: SongMeta,
             report["methods"][inst] = "ADT por bandas (calibrado con la grilla)"
         else:
             from .analysis.transcribe import transcribe_pitched
-            evs, how = transcribe_pitched(sm, sr, inst, opts.use_basic_pitch)
+            evs, how = transcribe_pitched(sm, sr, inst, opts.use_basic_pitch and not classic_stems)
             events[inst] = refine_event_times(evs, sm, sr) if inst != "vocals" else evs
             report["methods"][inst] = how + (" · stem de guitarra" if inst == "rhythm" else "")
         if len(events[inst]) < MIN_PART_EVENTS:
@@ -446,6 +453,11 @@ def generate(audio_path: str | Path | None, out_dir: str | Path, meta: SongMeta,
         for d in list(tr.notes):
             if d not in opts.difficulties:
                 del tr.notes[d]
+    if not chart.vocals and not any(any(tr.notes.values()) for tr in chart.tracks.values()):
+        raise NoPlayableChartError(
+            "No se generaron notas jugables para la selección. Probá otros instrumentos "
+            "o asigná un MIDI de referencia."
+        )
 
     # ---------------------------------------------------------------- escritura
     progress(93, "Escribiendo archivos")

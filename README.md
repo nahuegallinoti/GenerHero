@@ -77,10 +77,10 @@ Por dentro:
 
 | Paso | Con IA (instalado) | Sin IA (fallback) |
 |---|---|---|
-| Separar instrumentos | Demucs `htdemucs_6s` (GPU o CPU) | HPSS + filtros para tempo, sin identificar partes |
+| Analizar la mezcla | Demucs `htdemucs_6s` (GPU o CPU) | HPSS y filtros por banda |
 | Tempo map | beat tracking + ajuste por tramos + refinado de fase | igual |
 | Guitarra/bajo/teclado | basic-pitch (polifónico) | pYIN |
-| Batería | clasificación aproximada por perfil de bandas | sin transcripción desde HPSS |
+| Batería | clasificación por bandas sobre el stem de batería | clasificación por bandas sobre la parte percusiva de HPSS |
 | Letra | letra original de [LRCLIB](https://lrclib.net) (o pegada) sincronizada palabra por palabra con Whisper | tiempos por línea del .lrc + voz detectada |
 | Voz | una nota por sílaba con la altura cantada (pYIN), melismas con `+`, una frase por línea | igual |
 
@@ -145,11 +145,13 @@ de frecuencia. La separación, las notas, el tempo y las letras son estimaciones
 verificados; el informe identifica las partes generadas desde audio. Los filtros y el mínimo de
 ocho eventos son heurísticos sin calibrar: no garantizan precisión y pueden descartar partes reales.
 
-Si Demucs no está disponible, falla o se desactiva, HPSS sirve para analizar el tempo pero no
-identifica instrumentos: se omiten las partes sin MIDI y el informe explica el motivo. Una pista
-MIDI asignada todavía puede utilizarse. Rhythm sin MIDI se omite si también se pidió guitarra,
-porque ambas usarían el mismo stem. Demucs puede filtrar otros instrumentos o perder sonidos;
-el piano, en particular, puede estar mal separado. Los carriles no son una tablatura exacta.
+Si Demucs no está disponible, falla o se desactiva, HPSS y pYIN estiman notas a partir de
+la mezcla. Estas pistas pueden recoger notas de otros instrumentos. Un MIDI asignado sigue
+teniendo prioridad. Rhythm sin MIDI se omite si también se pidió guitarra. En el análisis
+clásico, el teclado también se omite si comparte fuente con la guitarra o con Rhythm.
+
+Para generar completamente sin conexión, desactivá Demucs, Whisper y la búsqueda de
+letras, o usá `--no-stems --no-whisper --no-lyrics-search` en la consola.
 
 En la web, **Exportar stems** está activado por defecto. Con Demucs operativo escribe stems y
 el acompañamiento de la demo; si no se obtienen, se conserva la mezcla completa y se muestra

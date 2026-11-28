@@ -1,13 +1,16 @@
 """Servidor local: subir canción (+ MIDI opcional), generar, descargar y probar el chart."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import shutil
+import sys
 import threading
 import traceback
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
@@ -43,7 +46,37 @@ def origin_allowed(origin: str | None) -> bool:
     return origin in ALLOWED_ORIGINS or re.fullmatch(LOCAL_ORIGIN_RE, origin) is not None
 
 
-app = FastAPI(title="GenerHero")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if sys.platform != "win32":
+        yield
+        return
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+
+    def handle_loop_error(loop, context):
+        exc = context.get("exception")
+        if isinstance(exc, ConnectionResetError) and getattr(exc, "winerror", None) == 10054:
+            frames = traceback.extract_tb(exc.__traceback__)
+            if frames and frames[-1].name == "_call_connection_lost" and (
+                Path(frames[-1].filename).parent.name == "asyncio"
+                and Path(frames[-1].filename).name == "proactor_events.py"
+            ):
+                log.debug("El cliente cerró la conexión antes de que asyncio terminara de cerrarla.")
+                return
+        if previous_handler is None:
+            loop.default_exception_handler(context)
+        else:
+            previous_handler(loop, context)
+
+    loop.set_exception_handler(handle_loop_error)
+    try:
+        yield
+    finally:
+        loop.set_exception_handler(previous_handler)
+
+
+app = FastAPI(title="GenerHero", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -147,7 +180,7 @@ def midi_inspect(midi: UploadFile = File(...)):
 # ------------------------------------------------------------------------------ trabajos
 def _run_job(job_id: str, audio: Path | None, midi: Path | None, meta: SongMeta,
              opts: Options) -> None:
-    from ..pipeline import generate
+    from ..pipeline import NoPlayableChartError, generate
     job = _jobs[job_id]
 
     def progress(p: float, msg: str) -> None:
@@ -160,10 +193,12 @@ def _run_job(job_id: str, audio: Path | None, midi: Path | None, meta: SongMeta,
         try:
             res = generate(audio, OUTPUT_DIR, meta, opts, midi_path=midi, progress=progress,
                            mix_out=JOBS_DIR / job_id / ORIGINAL_MIX)
-            job.update(status="done", folder=str(res.folder), zip=str(res.zip_path),
-                       report=res.report)
             (JOBS_DIR / job_id / "preview.json").write_text(json.dumps(res.preview),
                                                             encoding="utf-8")
+            job.update(status="done", folder=str(res.folder), zip=str(res.zip_path),
+                       report=res.report)
+        except NoPlayableChartError as e:
+            job.update(status="error", error=str(e))
         except Exception as e:
             log.exception("Fallo el trabajo %s", job_id)
             job.update(status="error", error=f"{e}", trace=traceback.format_exc())

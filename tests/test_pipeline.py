@@ -1,7 +1,8 @@
+import pytest
+
 from generhero.config import Options
-from generhero.evaluate import evaluate
 from generhero.model import SongMeta
-from generhero.pipeline import generate
+from generhero.pipeline import NoPlayableChartError, generate
 
 
 def test_estimated_parts_exclude_midi_and_missing_parts():
@@ -13,16 +14,40 @@ def test_estimated_parts_exclude_midi_and_missing_parts():
     assert estimated_audio_parts(SimpleNamespace(tracks={}, vocals=[]), {}) == []
 
 
-def test_audio_only_pipeline(song_files, midi_result, tmp_path):
-    audio, _, truth = song_files
+def test_audio_only_pipeline(song_files, tmp_path, monkeypatch):
+    from generhero.analysis import transcribe
+
+    def unexpected_basic_pitch():
+        pytest.fail("El análisis clásico no debe cargar Basic Pitch")
+
+    monkeypatch.setattr(transcribe, "basic_pitch_available", unexpected_basic_pitch)
+    audio, _, _ = song_files
     res = generate(audio, tmp_path, SongMeta(name="Audio", artist="Test"),
-                   Options(instruments=["guitar", "drums"], use_stems=False, use_whisper=False),
+                   Options(instruments=["guitar", "bass", "drums"], use_stems=False,
+                           use_whisper=False, fetch_lyrics=False),
                    progress=lambda p, m: None)
     assert (res.folder / "notes.mid").exists()
     assert abs(res.chart.tempo_map.tempos[-1].bpm - 120) < 1.0
-    assert not res.chart.tracks
-    assert any("HPSS no identifica" in w for w in res.report["warnings"])
+    assert res.report["counts"]["drums"]["expert"] > 0
+    assert res.report["counts"]["bass"]["expert"] > 0
+    assert res.report["methods"]["bass"] == "pyin"
+    assert any("Análisis clásico" in w for w in res.report["warnings"])
     assert not [i for i in res.issues if i.severity == "error"]
+
+
+def test_empty_chart_preserves_existing_output(song_files, tmp_path):
+    _, midi, _ = song_files
+    folder = tmp_path / "Test - Synth"
+    folder.mkdir()
+    previous = folder / "notes.mid"
+    previous.write_bytes(b"previous chart")
+    opts = Options(instruments=["vocals"])
+
+    with pytest.raises(NoPlayableChartError, match="No se generaron notas jugables"):
+        generate(None, tmp_path, SongMeta(name="Synth", artist="Test"), opts, midi_path=midi)
+
+    assert previous.read_bytes() == b"previous chart"
+    assert not (tmp_path / "Test - Synth.zip").exists()
 
 
 def test_web_api(song_files):

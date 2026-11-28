@@ -42,9 +42,16 @@ async function loadCaps() {
     ["Demucs", c.demucs], ["basic-pitch", c.basic_pitch], ["Whisper", c.whisper], ["GPU", c.cuda],
   ].map(([n, on]) => `<span class="${on ? "on" : ""}" title="${on ? "disponible" : "no instalado"}">${on ? "✓" : "✗"} ${n}</span>`).join("");
   $("#songs-dir").value = load("songs_dir") || c.default_songs_dir;
-  if (!c.demucs) { $("#o-stems").checked = false; $("#o-export-stems").checked = false; }
+  $("#o-stems").disabled = !c.demucs;
+  if (!c.demucs) $("#o-stems").checked = false;
+  syncStemOptions();
   if (!c.whisper) $("#o-whisper").checked = false;
 }
+
+function syncStemOptions() {
+  $("#o-export-stems").disabled = !$("#o-stems").checked;
+}
+$("#o-stems").addEventListener("change", syncStemOptions);
 
 function renderConnection() {
   const box = $("#conn");
@@ -236,7 +243,7 @@ $("#go").addEventListener("click", async () => {
   if (!formats.length) formats.push("mid");
   const options = {
     instruments: [...state.instruments], difficulties: [...state.difficulties], formats,
-    use_stems: $("#o-stems").checked, export_stems: $("#o-export-stems").checked,
+    use_stems: $("#o-stems").checked, export_stems: !$("#o-export-stems").disabled && $("#o-export-stems").checked,
     double_kick: $("#o-double-kick").checked, drum_dynamics: $("#o-dynamics").checked,
     open_notes: $("#o-open").checked, taps: $("#o-taps").checked, lead_in: $("#o-leadin").checked,
     use_whisper: $("#o-whisper").checked, fetch_lyrics: $("#o-fetch-lyrics").checked,

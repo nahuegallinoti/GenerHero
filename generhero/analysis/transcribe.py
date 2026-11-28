@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+from pathlib import Path
 
 import numpy as np
 
@@ -61,11 +62,33 @@ def gate_by_stem_energy(events: list[NoteEvent], y: np.ndarray, sr: int,
     return out
 
 
+def _basic_pitch_backend():
+    import onnxruntime  # noqa: F401
+
+    def skip_optional_backend_warnings(record: logging.LogRecord) -> bool:
+        return not (
+            record.levelno == logging.WARNING
+            and Path(record.pathname).parent.name == "basic_pitch"
+            and record.getMessage().startswith((
+                "Coremltools is not installed.",
+                "tflite-runtime is not installed.",
+                "Tensorflow is not installed.",
+            ))
+        )
+
+    root = logging.getLogger()
+    root.addFilter(skip_optional_backend_warnings)
+    try:
+        from basic_pitch import ICASSP_2022_MODEL_PATH
+        from basic_pitch.inference import predict
+    finally:
+        root.removeFilter(skip_optional_backend_warnings)
+    return ICASSP_2022_MODEL_PATH, predict
+
+
 def basic_pitch_available() -> bool:
     try:
-        from basic_pitch import ICASSP_2022_MODEL_PATH  # noqa: F401
-        from basic_pitch.inference import predict  # noqa: F401
-        import onnxruntime  # noqa: F401
+        _basic_pitch_backend()
         return True
     except Exception:
         return False
@@ -73,8 +96,7 @@ def basic_pitch_available() -> bool:
 
 def transcribe_basic_pitch(y: np.ndarray, sr: int, instrument: str) -> list[NoteEvent]:
     import soundfile as sf
-    from basic_pitch import ICASSP_2022_MODEL_PATH
-    from basic_pitch.inference import predict
+    model_path, predict = _basic_pitch_backend()
 
     fmin, fmax = RANGES.get(instrument, (40.0, 3000.0))
     params = dict(onset_threshold=0.5, frame_threshold=0.3, minimum_note_length=70)
@@ -91,7 +113,7 @@ def transcribe_basic_pitch(y: np.ndarray, sr: int, instrument: str) -> list[Note
         # probable de notas no tocadas (sangrado, reverb). Sin él, toda nota parte de un pico
         # del mapa de onsets (salida del modelo + subidas de energía de frames, infer_onsets),
         # lo que NO garantiza un ataque real del instrumento. Pendiente medir el efecto.
-        _, _, events = predict(path, ICASSP_2022_MODEL_PATH, minimum_frequency=fmin,
+        _, _, events = predict(path, model_path, minimum_frequency=fmin,
                                maximum_frequency=fmax, multiple_pitch_bends=False,
                                melodia_trick=MELODIA_TRICK, **params)
     finally:
